@@ -106,7 +106,7 @@ export function ListStep({ order, onOpenMeal, onOpenProduct, onBack, onShowProdu
   </FlowFrame>
 
   if (state === 'ready') {
-    return <ListReview key={`${order.shopping_list?.shop?.id}-${order.in_person}`} order={order}
+    return <ListReview key={`${order.shopping_list?.shop?.id}-${order.in_person}`} order={order} onOpenMeal={onOpenMeal}
       onOpenProduct={onOpenProduct} onBack={onBack} onShowProducts={onShowProducts} onNext={onNext} onClose={onClose} />
   }
   return (
@@ -222,14 +222,12 @@ function ListWait({ order, state, onRetry, retrying, startFailed, onBack, onClos
   )
 }
 
-type ListReviewProps = Omit<ListStepProps, 'onOpenMeal'>
-
 /**
  * The list, shopped: each item's product, with how many and a × to not buy it
  * (tap it for its page: its alternatives and details); the items the store
  * doesn't have come first, and each needs an alternative or skipping before going on.
  */
-function ListReview({ order, onOpenProduct, onBack, onShowProducts, onNext, onClose }: ListReviewProps) {
+function ListReview({ order, onOpenMeal, onOpenProduct, onBack, onShowProducts, onNext, onClose }: ListStepProps) {
   const session = useOrderSession()
   const setItem = useSetItem()
   const setItemError = useSetItemError()
@@ -242,6 +240,7 @@ function ListReview({ order, onOpenProduct, onBack, onShowProducts, onNext, onCl
   const store = storeName(order)
   const meals = pickedMeals(order)
   const names = new Map(meals.map(({ meal }) => [meal.id, meal.name]))
+  const servings = new Map(meals.map(({ meal, servings }) => [meal.id, servings]))
   const { toBuy, onHand } = splitList(list?.items ?? [])
   const totals = productTotals(toBuy)
   const toDecide = undecided(toBuy)
@@ -311,7 +310,8 @@ function ListReview({ order, onOpenProduct, onBack, onShowProducts, onNext, onCl
         }
       >
         {staples}
-        <StoreChecklist disabled={mode.isPending} items={active} amount={itemAmount} onCheck={(item) => change(item, { checked: !item.checked })} />
+        <StoreChecklist disabled={mode.isPending} items={active} amount={itemAmount} onCheck={(item) => change(item, { checked: !item.checked })}
+          recipes={{ names, onOpen: (mealId) => onOpenMeal(mealId, servings.get(mealId)) }} />
         {!active.length && <p>No items left to buy. You can finish or go back to restore items.</p>}
         <p className={styles.note}>Prices are Instacart estimates. In-store prices may differ.</p>
       </FlowFrame>

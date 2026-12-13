@@ -345,7 +345,41 @@ button.checkRow { cursor: pointer; }
   font-size: 24px;
 }
 
+/*
+ * A trip's row with its recipe under the row's text (the row's border moves under
+ * both). The recipe's tap band is its own, below the row's, so a tap never lands on both.
+ */
+.withRecipe { margin: 0 14px; border-bottom: 0.5px solid var(--bp-hairline); }
+.withRecipe:last-child { border-bottom: 0; }
+.withRecipe > .checkRow { width: 100%; margin: 0; padding-bottom: 0; border-bottom: 0; }
+.recipe {
+  display: block;
+  max-width: calc(100% - 85px);
+  min-height: var(--bp-hit-min);
+  margin: 0 0 4px 85px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.recipe span {
+  display: block;
+  overflow: hidden;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bp-fill);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--bp-ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 346px) {
   .checkRow { gap: 7px; margin-inline: 10px; width: calc(100% - 20px); }
   .qty { font-size: 13px; }
+  .withRecipe { margin-inline: 10px; }
+  .recipe { max-width: calc(100% - 79px); margin-left: 79px; }
 }
