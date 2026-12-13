@@ -86,8 +86,8 @@ export function ProductPage({ orderId, itemId, view = 'product', onMoreAlternati
   }
 
   function useAlternative(alternative: string) {
-    haptics.tap()
-    setItem.mutate({ kind: 'item', orderId, itemId, session, alternative }, { onSuccess: onDone })
+    change({ alternative })
+    onDone()
   }
 
   if (view === 'more-alternatives') {
@@ -181,7 +181,6 @@ export function ProductPage({ orderId, itemId, view = 'product', onMoreAlternati
             onMoreAlternatives()
           },
         }}
-        // Back to the list once it's saved; a refusal stays here, said above.
         onUse={useAlternative}
       />
     </NavPage>

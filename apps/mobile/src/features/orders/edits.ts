@@ -161,7 +161,8 @@ function changedItem(item: ShoppingItem, edit: SetItem): ShoppingItem {
   const curated = item.alternatives.some((alternative) => alternative.product_id === edit.alternative)
   const source = curated ? item.alternatives : item.more_alternatives
   const chosen = source.find((alternative) => alternative.product_id === edit.alternative)
-  if (chosen !== undefined) {
+  // A refetch can already have the switch while it is still pending on this phone.
+  if (chosen !== undefined && chosen.product_id !== item.product?.product_id) {
     // Switched: the product it had becomes one of its alternatives.
     const others = source.filter((alternative) =>
       alternative.product_id !== chosen.product_id && alternative.product_id !== item.product?.product_id,
