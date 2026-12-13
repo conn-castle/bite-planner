@@ -126,7 +126,7 @@ export function PlacedCard({
     <OrderCard
       number={order.number}
       look="placed"
-      chip={
+      chip={order.in_person ? <Chip tone="success" icon="bag">Shopped in person</Chip> :
         <Chip
           icon={BOOK_STATE_ICON[order.book_state]}
           tone={needsAttention(order.book_state) ? 'danger' : 'default'}
@@ -213,6 +213,7 @@ function NextLine({ order, placed, next }: { order: PlacedOrder; placed: PlacedO
   const date = <b>{formatDate(order.next_delivery_date, 'short')}</b>
   const following = followingOrder(order, placed, next)
   if (following?.kind === 'placed') {
+    if (following.order.in_person) return <>Order {following.order.number} shopped in person</>
     return (
       <>
         Order {following.order.number} arrives {date}

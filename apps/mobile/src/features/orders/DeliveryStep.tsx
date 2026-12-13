@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { ClockTime, GroceryOrder, ISODate } from '../../lib/api/types'
-import { formatClockTime, formatDate, formatWindow } from '../../lib/dates'
+import { formatClockTime, formatDate, formatWindow, localDate } from '../../lib/dates'
 import { haptics } from '../../lib/haptics'
 import { useNow } from '../../lib/useNow'
 import { Button } from '../../ui/Button'
@@ -13,7 +13,7 @@ import { Notice } from '../../ui/Notice'
 import { TimeField } from '../../ui/TimeField'
 import { useHousehold } from '../settings/settings'
 import { pickedMeals } from './batches'
-import { availableWindows, availabilityFresh, datesForDelivery, deliveryAvailable, deliveryBar, deliveryExpired, deliveryWhy, shownDeliveryBy, shownDeliveryDate, storeDateTime } from './dates'
+import { availableWindows, availabilityFresh, datesForDelivery, deliveryAvailable, deliveryBar, deliveryExpired, deliveryWhy, shownDeliveryBy, shownDeliveryDate } from './dates'
 import { FlowFrame, FooterSummary } from './FlowFrame'
 import { useOrderSession } from './lock'
 import { useEditsPending, useQuoteOrder, useSetDates } from './orders'
@@ -37,7 +37,7 @@ export function DeliveryStep({ order, onBack, onNext, onClose }: DeliveryStepPro
   const { mutate: readQuote } = quote
   const saving = useEditsPending()
   const now = useNow(1000)
-  const today: ISODate = storeDateTime(now, order.delivery_time_zone).slice(0, 10)
+  const today: ISODate = localDate(now, order.delivery_time_zone)
   const delivery: ISODate | null = shownDeliveryDate(order)
   const windows = delivery ? availableWindows(order, delivery, now) : []
   const household = useHousehold()

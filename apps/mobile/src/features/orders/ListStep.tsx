@@ -13,16 +13,17 @@ import { ShoppingWorkDialog } from '../../ui/ShoppingWorkDialog'
 import { Notice } from '../../ui/Notice'
 import { RetryNotice } from '../../ui/RetryNotice'
 import { logger } from '../../lib/log'
-import { ShoppingList } from '../../ui/ShoppingList'
+import { FinishShopping } from './FinishShopping'
+import { ShoppingList, StoreChecklist } from '../../ui/ShoppingList'
 import { Stats } from '../../ui/Stats'
 import { useNotifiedOfJob } from '../notifications/notifications'
 import { pickedMeals } from './batches'
 import { FlowFrame, FooterSummary } from './FlowFrame'
 import { FlowNotice } from './flowNotice'
-import { type ListState, hasShoppingWork, listState, mealNames, productTotals, splitList, storeName, totalShown, undecided } from './list'
+import { type ListState, checklist, itemAmount, hasShoppingWork, listState, mealNames, productTotals, splitList, storeName, totalShown, undecided } from './list'
 import styles from './ListStep.module.css'
 import { useOrderSession } from './lock'
-import { useEditsPending, useSetItem, useSetItemError, useShopList, useStartList } from './orders'
+import { useEditsPending, useSetItem, useSetItemError, useShoppingMode, useShopList, useStartList } from './orders'
 import { MAX_COUNT } from './ProductPage'
 import { stepIndex } from './steps'
 import { RecipeChanges } from './RecipeChanges'
@@ -34,6 +35,7 @@ interface ListStepProps {
   /** Opens an item's product (or, for one the store doesn't have, its alternatives) as a page. */
   onOpenProduct: (itemId: string) => void
   onBack: () => void
+  onShowProducts: () => void
   onNext: () => void
   onClose: () => void
 }
@@ -44,7 +46,7 @@ interface ListStepProps {
  * product, by aisle, each of which can be changed; the items the store doesn't
  * have come first, to decide on. Items assumed on hand are behind a button.
  */
-export function ListStep({ order, onOpenMeal, onOpenProduct, onBack, onNext, onClose }: ListStepProps) {
+export function ListStep({ order, onOpenMeal, onOpenProduct, onBack, onShowProducts, onNext, onClose }: ListStepProps) {
   const session = useOrderSession()
   const startList = useStartList()
   const shopList = useShopList()
@@ -104,7 +106,8 @@ export function ListStep({ order, onOpenMeal, onOpenProduct, onBack, onNext, onC
   </FlowFrame>
 
   if (state === 'ready') {
-    return <ListReview order={order} onOpenProduct={onOpenProduct} onBack={onBack} onNext={onNext} onClose={onClose} />
+    return <ListReview key={`${order.shopping_list?.shop?.id}-${order.in_person}`} order={order}
+      onOpenProduct={onOpenProduct} onBack={onBack} onShowProducts={onShowProducts} onNext={onNext} onClose={onClose} />
   }
   return (
     <ListWait
@@ -219,24 +222,21 @@ function ListWait({ order, state, onRetry, retrying, startFailed, onBack, onClos
   )
 }
 
-interface ListReviewProps {
-  order: GroceryOrder
-  onOpenProduct: (itemId: string) => void
-  onBack: () => void
-  onNext: () => void
-  onClose: () => void
-}
+type ListReviewProps = Omit<ListStepProps, 'onOpenMeal'>
 
 /**
  * The list, shopped: each item's product, with how many and a × to not buy it
  * (tap it for its page: its alternatives and details); the items the store
  * doesn't have come first, and each needs an alternative or skipping before going on.
  */
-function ListReview({ order, onOpenProduct, onBack, onNext, onClose }: ListReviewProps) {
+function ListReview({ order, onOpenProduct, onBack, onShowProducts, onNext, onClose }: ListReviewProps) {
   const session = useOrderSession()
   const setItem = useSetItem()
   const setItemError = useSetItemError()
   const saving = useEditsPending()
+  const mode = useShoppingMode()
+  const online = useSyncExternalStore(onlineManager.subscribe, () => onlineManager.isOnline(), () => true)
+  const [finishing, setFinishing] = useState(false)
   const [showOnHand, setShowOnHand] = useState(false)
   const list = order.shopping_list
   const store = storeName(order)
@@ -246,9 +246,76 @@ function ListReview({ order, onOpenProduct, onBack, onNext, onClose }: ListRevie
   const totals = productTotals(toBuy)
   const toDecide = undecided(toBuy)
 
-  function change(item: ShoppingItem, edit: { removed?: boolean; count?: number; alternative?: string }) {
+  function change(item: ShoppingItem, edit: { checked?: boolean; removed?: boolean; count?: number; alternative?: string }) {
+    if (mode.isError) mode.reset()
     haptics.tap()
     setItem.mutate({ kind: 'item', orderId: order.id, itemId: item.id, session, ...edit })
+  }
+
+  const staples = onHand.length > 0 && (
+    <>
+      <button type="button" className={`${styles.onHand} bp-hit`} onClick={() => setShowOnHand(true)}>
+        <Icon name="info" />
+        {plural(onHand.length, 'item')} assumed on hand
+      </button>
+      <InfoDialog isOpen={showOnHand} onClose={() => setShowOnHand(false)} icon="check" title="Assumed on hand">
+        <p className={styles.onHandLede}>These recipes also use</p>
+        <ul className={styles.onHandItems}>
+          {onHand.map((item) => (
+            <li key={item.id}>
+              <Icon name="check" />
+              {item.name}
+            </li>
+          ))}
+        </ul>
+        <p className={styles.onHandNote}>We assume every kitchen has them, so they're never on the list.</p>
+      </InfoDialog>
+    </>
+  )
+  const error = mode.error ?? setItemError
+  const notice = !online ? (
+    <Notice>You’re offline. Reconnect to save changes and continue.</Notice>
+  ) : error && <Notice>Couldn't save that: {error.message}</Notice>
+  const shopId = list?.shop?.id
+  function switchMode(inPerson: boolean) {
+    if (mode.isPending || !shopId || !online) return
+    onShowProducts()
+    mode.mutate({ orderId: order.id, session, shopId, inPerson })
+  }
+
+  if (order.in_person && shopId) {
+    const { active, left, checked, progress } = checklist(toBuy)
+    if (finishing) {
+      return <FinishShopping order={order} shopId={shopId} items={active}
+        onBack={() => setFinishing(false)} onClose={onClose} />
+    }
+    return (
+      <FlowFrame
+        step={null}
+        onBack={mode.isPending || !online ? undefined : () => switchMode(false)}
+        onClose={onClose}
+        title={`${store} checklist`}
+        lede="Tap an item to check it off. Tap again to undo."
+        notice={notice}
+        bodyClassName={styles.trip}
+        footer={
+          <div className={styles.actions}>
+            <FooterSummary title={progress} detail={
+              <span className={styles.track}>
+                <i style={{ width: `${active.length ? 100 * checked / active.length : 100}%` }} />
+              </span>
+            } />
+            <Button large variant={left.length ? 'primary' : 'accent'} disabled={saving || !online}
+              onClick={() => setFinishing(true)}>{mode.isPending ? 'Saving…' : 'Finish'}</Button>
+          </div>
+        }
+      >
+        {staples}
+        <StoreChecklist disabled={mode.isPending} items={active} amount={itemAmount} onCheck={(item) => change(item, { checked: !item.checked })} />
+        {!active.length && <p>No items left to buy. You can finish or go back to restore items.</p>}
+        <p className={styles.note}>Prices are Instacart estimates. In-store prices may differ.</p>
+      </FlowFrame>
+    )
   }
 
   return (
@@ -256,23 +323,18 @@ function ListReview({ order, onOpenProduct, onBack, onNext, onClose }: ListRevie
       step={stepIndex('list')}
       onBack={onBack}
       onClose={onClose}
-      notice={setItemError && <Notice>Couldn't save that: {setItemError.message}</Notice>}
+      notice={notice}
       title="Shopping list"
-      lede={`${store} products for your ${plural(meals.length, 'meal')}. Tap one for its alternatives.`}
+      lede="Tap a product for alternatives. For delivery, choose or skip any missing items."
       footer={
-        <>
-          <FooterSummary
-            title={`${plural(totals.count, 'product')} · ${totalShown(totals)}`}
-            detail={
-              toDecide.length > 0
-                ? `Decide on ${toDecide.map((item) => item.name).join(', ')} first`
-                : 'Before fees and tip'
-            }
-          />
-          <Button large onClick={onNext} disabled={saving || toDecide.length > 0 || totals.count === 0}>
-            Next
+        <div className={styles.options}>
+          <Button large variant="secondary" onClick={() => switchMode(true)} disabled={saving || !shopId || !online}>
+            <Icon name="bag" /> {mode.isPending ? 'Opening…' : 'Shop in person'}
           </Button>
-        </>
+          <Button large onClick={onNext} disabled={saving || toDecide.length > 0 || totals.count === 0}>
+            <Icon name="truck" /> Delivery
+          </Button>
+        </div>
       }
     >
       <Stats
@@ -282,26 +344,7 @@ function ListReview({ order, onOpenProduct, onBack, onNext, onClose }: ListRevie
           { value: toDecide.length, label: 'to decide' },
         ]}
       />
-      {onHand.length > 0 && (
-        <>
-          <button type="button" className={`${styles.onHand} bp-hit`} onClick={() => setShowOnHand(true)}>
-            <Icon name="info" />
-            {plural(onHand.length, 'item')} assumed on hand
-          </button>
-          <InfoDialog isOpen={showOnHand} onClose={() => setShowOnHand(false)} icon="check" title="Assumed on hand">
-            <p className={styles.onHandLede}>These recipes also use</p>
-            <ul className={styles.onHandItems}>
-              {onHand.map((item) => (
-                <li key={item.id}>
-                  <Icon name="check" />
-                  {item.name}
-                </li>
-              ))}
-            </ul>
-            <p className={styles.onHandNote}>We assume every kitchen has them, so they're never on the list.</p>
-          </InfoDialog>
-        </>
-      )}
+      {staples}
       <ShoppingList
         items={toBuy}
         forMeals={(item) => mealNames(item, names)}

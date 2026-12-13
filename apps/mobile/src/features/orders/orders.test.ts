@@ -15,6 +15,8 @@ import {
   type OpenOrder,
   type PlacedDates,
   type PlaceOrder,
+  type ShoppingMode,
+  type FinishShopping,
   registerOrderMutations,
   type StartJob,
   takeLock,
@@ -399,5 +401,39 @@ describe('recipe proposal mutations', () => {
       expect(request.mock.calls[0][4]).toBeInstanceOf(AbortSignal)
       expect(request.mock.calls[0][4]?.aborted).toBe(true)
     } finally { unsubscribe() }
+  })
+})
+
+describe('shopping in person', () => {
+  it('reports a lost connection without replaying a mode change on the next launch', async () => {
+    const mode = new MutationObserver<GroceryOrder, Error, ShoppingMode>(queryClient, {
+      mutationKey: ['orders', 'shopping-mode'], retryDelay: 0,
+    })
+    onlineManager.setOnline(false)
+    request.mockRejectedValue(new TypeError('connection lost'))
+    try {
+      await expect(mode.mutate({ orderId: 'draft', shopId: 'products', session, inPerson: true }))
+        .rejects.toThrow('connection lost')
+      expect(mode.getCurrentResult().isPaused).toBe(false)
+      expect(queryClient.getMutationCache().getAll().at(-1)?.options.meta?.persist).toBe(false)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('finishes with the reviewed checks, clears the draft and refreshes history without checkout', async () => {
+    const trip = { ...draft(['soup']), in_person: true }
+    const done = { ...trip, status: 'placed', delivery_date: '2026-09-27', next_delivery_date: '2026-09-30' }
+    const checklist = { shop_id: 'shop', day: '2026-09-27', next_delivery_date: '2026-09-30',
+      checks: { onions: true, celery: false } }
+    queryClient.setQueryData(queryKeys.nextOrder, { draft: trip })
+    queryClient.setQueryData(queryKeys.placedOrdersFrom(), [])
+    request.mockResolvedValue(done)
+    await new MutationObserver<GroceryOrder, Error, FinishShopping>(queryClient, { mutationKey: ['orders', 'place'] })
+      .mutate({ orderId: 'draft', session, checklist })
+    expect(request.mock.calls).toEqual([['POST', '/v1/grocery-orders/draft/finish-shopping', checklist, session]])
+    expect(queryClient.getQueryData(queryKeys.nextOrder)).toBeUndefined()
+    expect(queryClient.getQueryData(queryKeys.order('draft'))).toEqual(done)
+    expect(queryClient.getQueryState(queryKeys.placedOrdersFrom())?.isInvalidated).toBe(true)
   })
 })

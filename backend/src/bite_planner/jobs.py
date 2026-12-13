@@ -147,6 +147,7 @@ def submit_build_list(
         session.rollback()
         return newest, False
     # Shopping an older list too: its products would be for items being replaced.
+    order.in_person = False
     superseded = supersede_shopping(session, order.id)
     job = Job(
         id=job_id,
@@ -399,6 +400,7 @@ def submit_shop(
     ):
         session.rollback()
         return current, False
+    order.in_person = False
     return add_job(session, create_shop(session, build, job_id, member_id)), True
 
 

@@ -64,6 +64,7 @@ export interface SetItem extends InSession {
   kind: 'item'
   orderId: string
   itemId: string
+  checked?: boolean
   removed?: boolean
   count?: number
   alternative?: string
@@ -80,10 +81,11 @@ export function isOrderEdit(value: unknown): value is OrderEdit {
   if (!isRecord(value) || typeof value.orderId !== 'string' || typeof value.session !== 'string') return false
   switch (value.kind) {
     case 'item': {
+      const checked = value.checked === undefined || typeof value.checked === 'boolean'
       const removed = value.removed === undefined || typeof value.removed === 'boolean'
       const count = value.count === undefined || isCount(value.count)
       const alternative = value.alternative === undefined || typeof value.alternative === 'string'
-      return typeof value.itemId === 'string' && removed && count && alternative
+      return typeof value.itemId === 'string' && checked && removed && count && alternative
     }
     case 'meal':
       return typeof value.mealId === 'string' && (value.picked === false || (value.picked === true && isCount(value.servings)))
@@ -157,7 +159,8 @@ function unknownEdit(edit: never): never {
 
 /** An item with one change applied, as the server applies it. */
 function changedItem(item: ShoppingItem, edit: SetItem): ShoppingItem {
-  let changed = { ...item, removed: edit.removed ?? item.removed }
+  if (edit.checked !== undefined) return { ...item, checked: edit.checked }
+  let changed: ShoppingItem = { ...item, ...(item.checked && { checked: false }), removed: edit.removed ?? item.removed }
   const curated = item.alternatives.some((alternative) => alternative.product_id === edit.alternative)
   const source = curated ? item.alternatives : item.more_alternatives
   const chosen = source.find((alternative) => alternative.product_id === edit.alternative)

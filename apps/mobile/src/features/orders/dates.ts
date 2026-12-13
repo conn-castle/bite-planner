@@ -1,5 +1,5 @@
 import type { ClockTime, DeliveryWindow, GroceryOrder, ISODate, OrderDates } from '../../lib/api/types'
-import { addDays, dateRange, daysBetween, formatDate, toLocalDate } from '../../lib/dates'
+import { addDays, dateRange, daysBetween, formatDate, storeDateTime, toLocalDate } from '../../lib/dates'
 import { plural } from '../../lib/format'
 import type { BarDay } from '../../ui/DateBar'
 
@@ -24,20 +24,6 @@ export function defaultDeliveryDate({ target_date, earliest_delivery_date }: Del
 /** Keep an expired saved selection visible until the member explicitly replaces it. */
 export function shownDeliveryDate(order: DeliveryLimits & Pick<GroceryOrder, 'delivery_date'>): ISODate | null {
   return order.delivery_date ?? defaultDeliveryDate(order)
-}
-
-/** Compare delivery deadlines in the store's zone, independently of the phone. */
-export function storeDateTime(now: Date, zone: string): string {
-  const parts: Intl.DateTimeFormatPart[] = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(now)
-  const value = (type: Intl.DateTimeFormatPartTypes): string => {
-    const part: Intl.DateTimeFormatPart | undefined = parts.find((part) => part.type === type)
-    if (!part) throw new Error(`Missing ${type} in store time`)
-    return part.value
-  }
-  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}:${value('second')}`
 }
 
 export function deliveryExpired(delivery: ISODate | null, by: ClockTime | null, zone: string, now: Date): boolean {

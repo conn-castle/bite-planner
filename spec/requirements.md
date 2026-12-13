@@ -68,7 +68,10 @@ The list is made in three stages:
 
 1. Python supplies original recipes, actual base yields, chosen servings, and compact proportional estimates. In the existing list-building run, the agent confirms practical cooking amounts and matching step texts. Matching base yields are identity-confirmed by the worker.
 2. An AI agent combines those ingredients into one list of things to buy (e.g. "1 onion" and "1 cup diced onion" become onions), grouped by aisle.
-3. An agent shops that list at Instacart: it chooses the exact product for each item, with alternatives; the user reviews them in the app, picks the delivery day and latest time, and approves, and the order is booked without anything more to do.
+3. An agent shops that list at Instacart: it chooses the exact product for each item, with alternatives; the user reviews them in the app and either shops in person or chooses and approves delivery.
+
+- [x] Shop in person uses matched Wegmans products and quantities. Keep unmatched ingredients on the checklist. Exclude staples and items the user removed. The draft lock and reminders continue until confirmation. Save checks across reopenings and clear them for replaced products.
+- [x] Confirming a trip records the store’s current day as the delivery date, with unchecked items skipped. It makes meals available immediately, releases the draft and sets the next target date. No delivery quote, booking or purchase is required. Delivery remains available by going back to the products first.
 
 The current grocery integration uses operator-connected Instacart tools for product search/cart access and a protected browser session for checkout. Other providers are deferred; this contract makes no claim about their API availability or admission policies.
 

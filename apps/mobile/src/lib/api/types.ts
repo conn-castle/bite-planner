@@ -228,6 +228,7 @@ export interface Product {
 
 /** An item of an order's shopping list. */
 export interface ShoppingItem {
+  checked?: boolean
   id: string
   name: string
   /** What's ordered, in `unit` (a count when null): the member's amount, or the recipes'; null when they give none. */
@@ -382,6 +383,8 @@ export interface ApproveDeliveryIn extends DeliveryProposalIn { next_delivery_da
 
 /** Where a placed order is with the store (null for a draft): GroceryOrder's and PlacedOrder's. */
 export interface BookFields {
+  /** Checklist in progress or completed in store. Absent in older cached orders. */
+  in_person?: boolean
   book_state: BookState | null
   /** The day it books. */
   book_on: ISODate | null
@@ -528,6 +531,7 @@ export interface LockIn {
 
 /** Body of `PATCH /v1/grocery-orders/{id}/list/items/{item_id}`. */
 export interface ItemIn {
+  checked?: boolean
   removed?: boolean
   quantity?: number
   count?: number

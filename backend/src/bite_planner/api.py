@@ -220,6 +220,7 @@ class ShoppingItemOut(BaseModel):
     on_hand: bool
     # Taken off the list, or its product not to be bought.
     removed: bool
+    checked: bool
     # What's bought for it at the store, once the list is shopped; null for an
     # item the store doesn't have until the member picks an alternative.
     product: ProductOut | None
@@ -317,6 +318,7 @@ class AcceptEditIn(BaseModel):
 
 class GroceryOrderOut(BaseModel):
     id: UUID
+    in_person: bool
     number: int
     status: GroceryOrderStatus
     created_by: MemberOut
@@ -361,6 +363,7 @@ class PlacedOrderOut(BaseModel):
     """A placed order. It can't change, so it has no suggestions, and its dates are set."""
 
     id: UUID
+    in_person: bool
     number: int
     placed_at: datetime
     placed_by: MemberOut
@@ -634,6 +637,18 @@ class QuoteIn(JobIn):
     refresh: bool = False
 
 
+class ShoppingModeIn(BaseModel, extra="forbid"):
+    shop_id: UUID
+    in_person: bool
+
+
+class FinishShoppingIn(BaseModel, extra="forbid"):
+    shop_id: UUID
+    day: date
+    next_delivery_date: date
+    checks: dict[UUID, bool]
+
+
 class PlaceIn(BaseModel):
     """The dates and time the member saw when placing, saved with it, and the
     quote (the estimated total) they saw, which must be the order's current one."""
@@ -717,10 +732,17 @@ class ItemIn(PartialUpdate):
     not bought), how much to buy, how many of its product, or switched to one of
     its alternatives (its product id)."""
 
+    checked: bool | None = None
     removed: bool | None = None
     quantity: float | None = Field(default=None, gt=0)
     count: int | None = Field(default=None, ge=1)
     alternative: str | None = None
+
+    @model_validator(mode="after")
+    def check_separately(self) -> Self:
+        if self.checked is not None and len(self.model_fields_set) != 1:
+            raise ValueError("Check off an item separately from changing it.")
+        return self
 
 
 class ServingsIn(BaseModel):
@@ -905,6 +927,7 @@ def item_out(item: ShoppingListItem) -> ShoppingItemOut:
         meal_ids=item.meal_ids,
         on_hand=item.on_hand,
         removed=item.removed,
+        checked=item.checked,
         product=product_out(item.product) if item.product else None,
         alternatives=[product_out(alternative) for alternative in item.alternatives],
         more_alternatives_query=item.more_alternatives_query,
@@ -1012,6 +1035,7 @@ def order_out(session: Session, order: GroceryOrder, today: date, viewer: UUID) 
     decide_by = orders.decide_by_date(session, order.household_id, target)
     book_state, book_issue = book_state_out(order)
     return GroceryOrderOut(
+        in_person=order.in_person,
         id=order.id,
         number=orders.number(session, order),
         status=order.status,
@@ -1085,6 +1109,7 @@ def placed_order_out(
     ):
         raise RuntimeError(f"Placed order {order.id} is missing its placement details or dates.")
     return PlacedOrderOut(
+        in_person=order.in_person,
         id=order.id,
         number=number,
         placed_at=placed_at,
@@ -1964,6 +1989,41 @@ def create_app() -> FastAPI:
         )
         return job_out(job, [], names(session, {job.requested_by}), {})
 
+    @api.put("/v1/grocery-orders/{order_id}/list/in-person")
+    def shopping_mode(
+        order_id: UUID,
+        body: ShoppingModeIn,
+        caller: Annotated[Member, Depends(member)],
+        by: Annotated[orders.Orderer, Depends(orderer)],
+        session: DbSession,
+        day: Annotated[date, Depends(today)],
+    ) -> GroceryOrderOut:
+        order = orders.set_in_person(
+            session, caller.household_id, order_id, by, body.shop_id, body.in_person
+        )
+        return order_out(session, order, day, caller.user_id)
+
+    @api.post("/v1/grocery-orders/{order_id}/finish-shopping")
+    def finish_shopping(
+        order_id: UUID,
+        body: FinishShoppingIn,
+        caller: Annotated[Member, Depends(member)],
+        by: Annotated[orders.Orderer, Depends(orderer)],
+        session: DbSession,
+        day: Annotated[date, Depends(today)],
+    ) -> GroceryOrderOut:
+        order = orders.finish_shopping(
+            session,
+            caller.household_id,
+            order_id,
+            by,
+            body.shop_id,
+            body.day,
+            body.next_delivery_date,
+            body.checks,
+        )
+        return order_out(session, order, day, caller.user_id)
+
     @api.patch("/v1/grocery-orders/{order_id}/list/items/{item_id}")
     def change_list_item(
         order_id: UUID,
@@ -1981,6 +2041,7 @@ def create_app() -> FastAPI:
             order_id,
             item_id,
             by,
+            checked=body.checked,
             removed=body.removed,
             quantity=body.quantity,
             count=body.count,

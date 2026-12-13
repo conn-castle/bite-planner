@@ -38,7 +38,7 @@ export function stepShown(order: GroceryOrder, chosen: OrderStep | undefined): O
   const step = chosen ?? order.reached_step
   if (suggestions(order).length === 0 || order.picks.length === 0) return 'pick'
   const afterList: OrderStep[] = ['delivery', 'next', 'review']
-  if (afterList.includes(step) && readyList(order) === null) return 'list'
+  if (afterList.includes(step) && (order.in_person || readyList(order) === null)) return 'list'
   const afterDelivery: OrderStep[] = ['next', 'review']
   if (afterDelivery.includes(step) && shownDeliveryDate(order) === null) return 'delivery'
   return step

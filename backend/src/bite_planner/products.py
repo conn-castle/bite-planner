@@ -120,6 +120,7 @@ def save_choices(session: Session, items: dict[int, UUID], choices: dict[int, It
     }
     for number, item_id in items.items():
         choice, row = choices[number], rows[item_id]
+        row.checked = False
         row.product = choice.chosen
         row.alternatives = choice.alternatives
         row.more_alternatives = choice.more_alternatives

@@ -167,7 +167,7 @@ function OrderFlow({ orderId, startAt, session, onShown, onClose, onOpenMeal, on
   // shown until then may be behind), as far as the order supports it. Then only
   // the member moves it, so a list finishing never skips them past it.
   const [step, setStep] = useState<Step | undefined>(startAt)
-  const startFrom = useCallback((opened: GroceryOrder) => setStep((at) => at ?? stepShown(opened, undefined)), [])
+  const startFrom = useCallback((opened: GroceryOrder) => setStep((at) => stepShown(opened, at)), [])
   const reopen = () => openOrder({ jobId: crypto.randomUUID(), session }, { onSuccess: startFrom })
   const refetchGiven = useCallback(
     () =>
@@ -387,6 +387,7 @@ export function OrderStep({ order, step, setStep, onClose, onOpenMeal, onOpenPro
         onOpenProduct={(itemId) => onOpenProduct(order.id, itemId)}
         onOpenMeal={onOpenMeal}
         onBack={() => setStep('servings')}
+        onShowProducts={() => setStep('list')}
         onNext={() => setStep('delivery')}
         onClose={onClose}
       />

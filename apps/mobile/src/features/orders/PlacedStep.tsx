@@ -35,6 +35,23 @@ export function PlacedStep({ order, onChanged, onClose }: PlacedStepProps) {
     </Button>
   )
 
+  if (order.in_person && order.next_delivery_date) {
+    const next = order.next_delivery_date
+    return (
+      <FlowFrame step={null} onClose={onClose} footer={done}>
+        <div className={styles.placed}>
+          <span className={styles.mark} aria-hidden="true"><Icon name="check" /></span>
+          <div className={styles.status}><Chip tone="success" icon="bag">Shopped in person</Chip></div>
+          <h2 className={styles.title}>Order {order.number} is complete</h2>
+          <p className={styles.text}>
+            {plural(order.picks.length, 'meal')} on hand through {formatDate(addDays(next, -1), 'medium')}.
+            Your next order is due {formatDate(next, 'medium')}.
+          </p>
+        </div>
+      </FlowFrame>
+    )
+  }
+
   if (state === 'booking') {
     const book = order.jobs.findLast((job) => job.kind === 'book')
     return (

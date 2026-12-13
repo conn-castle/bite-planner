@@ -172,6 +172,14 @@ describe('changes to the shopping list', () => {
     },
   }
 
+  it('checks immediately, supports undo and clears a check when the package count changes', () => {
+    const edit = { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions' } as const
+    const checked = applyEdits(listed, [{ ...edit, checked: true }])
+    expect(checked.shopping_list?.items[0].checked).toBe(true)
+    expect(applyEdits(checked, [{ ...edit, checked: false }]).shopping_list?.items[0].checked).toBe(false)
+    expect(applyEdits(checked, [{ ...edit, count: 2 }]).shopping_list?.items[0].checked).toBe(false)
+  })
+
   it('shows items taken off while they are saved', () => {
     const shown = applyEdits(listed, [{ kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', removed: true }])
     expect(shown.shopping_list?.items.map((item) => [item.id, item.removed])).toEqual([

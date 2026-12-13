@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GroceryOrder, Quote } from '../../lib/api/types'
-import { availableWindows, deliveryAvailable, deliveryExpired, storeDateTime } from './dates'
+import { storeDateTime } from '../../lib/dates'
+import { availableWindows, deliveryAvailable, deliveryExpired } from './dates'
 import {
   coveredDays,
   datesForDelivery,

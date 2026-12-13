@@ -35,8 +35,23 @@ export function toLocalDate(date: ISODate): Date {
   return new Date(year, month - 1, day)
 }
 
-/** The calendar day of `now` in the phone's time zone. */
-export function localDate(now: Date): ISODate {
+/** Compare delivery deadlines in the store's zone, independently of the phone. */
+export function storeDateTime(now: Date, zone: string): string {
+  const parts: Intl.DateTimeFormatPart[] = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now)
+  const value = (type: Intl.DateTimeFormatPartTypes): string => {
+    const part: Intl.DateTimeFormatPart | undefined = parts.find((part) => part.type === type)
+    if (!part) throw new Error(`Missing ${type} in store time`)
+    return part.value
+  }
+  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}:${value('second')}`
+}
+
+/** The calendar day in the specified time zone, or the phone's zone by default. */
+export function localDate(now: Date, timeZone?: string): ISODate {
+  if (timeZone) return storeDateTime(now, timeZone).slice(0, 10)
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }

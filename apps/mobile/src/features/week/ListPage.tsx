@@ -4,10 +4,10 @@ import { useToday } from '../../lib/useNow'
 import { Note } from '../../ui/Note'
 import { Notice } from '../../ui/Notice'
 import { NavPage } from '../../ui/Page'
-import { ShoppingList } from '../../ui/ShoppingList'
+import { ShoppingList, StoreChecklist } from '../../ui/ShoppingList'
 import { Skeleton } from '../../ui/Skeleton'
 import { Stats } from '../../ui/Stats'
-import { itemAmount, listCounts, mealNames, splitList } from '../orders/list'
+import { checklist, itemAmount, listCounts, mealNames, splitList } from '../orders/list'
 import { usePlacedOrders } from '../orders/orders'
 import { coveringFrom } from './home'
 import styles from './ListPage.module.css'
@@ -21,6 +21,7 @@ export function ListPage({ tab }: { tab: OrderTab }) {
   const placed = usePlacedOrders(tab.href === '/week' ? coveringFrom(today) : undefined)
   const order = placed.data?.find((each) => each.id === orderId)
   const { toBuy } = splitList(order?.shopping_list ?? [])
+  const { active, left, checked } = checklist(toBuy)
   const { ordered, removed } = listCounts(toBuy)
   const names = new Map(order?.meals.map((meal) => [meal.id, meal.name]))
   const forMeals = (item: ShoppingItem) => {
@@ -41,17 +42,19 @@ export function ListPage({ tab }: { tab: OrderTab }) {
         <div className={styles.list}>
           <Stats
             stats={[
-              { value: ordered, label: 'items ordered' },
-              { value: removed, label: 'removed' },
+              order.in_person ? { value: checked, label: 'checked' } : { value: ordered, label: 'items ordered' },
+              order.in_person ? { value: left.length, label: 'skipped' } : { value: removed, label: 'removed' },
               { value: order.meals.length, label: order.meals.length === 1 ? 'meal' : 'meals' },
             ]}
           />
-          {toBuy.some((item) => item.product !== null) ? (
+          {order.in_person ? (
+            <StoreChecklist items={active} amount={itemAmount} />
+          ) : toBuy.some((item) => item.product !== null) ? (
             <ShoppingList items={toBuy} forMeals={forMeals} shop={{}} />
           ) : (
             <ShoppingList items={toBuy} forMeals={forMeals} amount={itemAmount} />
           )}
-          <Note icon="lock">Order {order.number} is placed, so its list is read-only.</Note>
+          <Note icon="lock">Order {order.number} is {order.in_person ? 'complete' : 'placed'}, so its list is read-only.</Note>
         </div>
       )}
     </NavPage>

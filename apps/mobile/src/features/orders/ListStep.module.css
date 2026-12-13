@@ -65,3 +65,37 @@
   font-size: 13.5px;
   color: var(--bp-ink-3);
 }
+
+.trip { max-width: 720px; margin-inline: auto; }
+.options, .actions {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  max-width: 680px;
+  margin-inline: auto;
+}
+.options { gap: 8px; }
+.options button { flex: 1; padding-inline: 12px; font-size: 15px; }
+@media (max-width: 346px) {
+  .options button { padding-inline: 7px; font-size: 14px; }
+  .options button svg { display: none; }
+}
+.track {
+  display: block;
+  height: 5px;
+  border-radius: 8px;
+  background: var(--bp-fill-strong);
+  margin: 7px 0 3px;
+  overflow: hidden;
+  max-width: 260px;
+}
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--bp-success);
+  transition: width 180ms;
+}
+.note { font-size: 14px; color: var(--bp-ink-2); margin-top: 16px; line-height: 1.45; }
+.note b { color: var(--bp-ink); }
+.days { margin-top: 16px; }

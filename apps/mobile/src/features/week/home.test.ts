@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GroceryOrder, Job, NextOrder, PlacedOrder } from '../../lib/api/types'
-import { dayCaption, followingOrder, homeCards, homeStrip, phase, urgency } from './home'
+import { dayCaption, followingOrder, homeCards, homeStrip, onHand, phase, placedTitle, urgency } from './home'
 
 const ME = 'me'
 const TODAY = '2026-09-24'
@@ -327,5 +327,88 @@ describe('followingOrder', () => {
     expect(followingOrder(fourth, [third, fourth], next)).toEqual({ kind: 'next', next })
     // Order 1 is followed by Order 2, which is no longer on Home.
     expect(followingOrder(placed(1, '2026-09-14', '2026-09-18'), [third, fourth], next)).toBeNull()
+  })
+})
+
+it('shows meals on hand immediately after a shopping trip without announcing a delivery', () => {
+  const trip = { ...placed(3, TODAY, '2026-09-27', TODAY + 'T12:00:00Z'), in_person: true }
+  expect(phase(trip, TODAY)).toBe('onhand')
+  const next = nextOrder(4, '2026-09-27', '2026-09-26')
+  expect(homeStrip([trip], next, TODAY).find((day) => day.date === TODAY)?.marks)
+    .not.toContainEqual({ kind: 'delivery', order: 3, placed: true })
+  expect(dayCaption([trip], next, TODAY, TODAY, null).lines)
+    .toEqual(['Order 3 meals · day 1 of 3', 'Order 3 shopped in person'])
+})
+
+describe('in-person trips in another time zone', () => {
+  const oneMeal = [{
+    id: 'meal-1', name: 'Tacos', description: null, active_time_minutes: 20, total_time_minutes: 30,
+    revision: 0, ingredient_count: 2, rating: null, picture: null, servings: 2,
+  }]
+
+  it('keeps a just-confirmed one-meal trip on hand when the phone is ahead of the store day', () => {
+    // 22:30 in New York on Dec 12 is already 04:30 on Dec 13 in Berlin.
+    vi.stubEnv('TZ', 'Europe/Berlin')
+    const phoneToday = '2026-12-13'
+    const storeToday = '2026-12-12'
+    const trip: PlacedOrder = {
+      ...placed(3, '2026-12-12', '2026-12-13', '2026-12-13T03:30:00Z'),
+      in_person: true,
+      meals: oneMeal,
+    }
+    const next = nextOrder(4, '2026-12-13', '2026-12-12')
+
+    expect(phase(trip, phoneToday, storeToday)).toBe('onhand')
+    expect(placedTitle(trip, false, [trip], storeToday)).toBe('1 meal on hand')
+    expect(onHand([trip], phoneToday, storeToday)).toEqual({ meals: '1 meal', through: '2026-12-12' })
+    expect(homeCards([trip], next, phoneToday, ME, storeToday).map((card) =>
+      card.kind === 'placed' ? `order ${card.order.number}` : 'next',
+    )).toEqual(['next', 'order 3'])
+    expect(homeStrip([trip], next, phoneToday, storeToday).find((day) => day.date === '2026-12-12')).toMatchObject({
+      coveredBy: 3,
+      coverAhead: false,
+    })
+    expect(dayCaption([trip], next, '2026-12-12', phoneToday, null).lines).toContain('Order 3 shopped in person')
+    expect(dayCaption([trip], next, '2026-12-13', phoneToday, null).lines).not.toContain('Order 3 shopped in person')
+
+    // Once the store reaches Dec 13, the one-meal trip finishes and leaves Home.
+    expect(phase(trip, phoneToday, '2026-12-13')).toBe('done')
+    expect(homeCards([trip], next, phoneToday, ME, '2026-12-13').map((card) => card.kind)).toEqual(['next'])
+  })
+
+  it('shows a just-confirmed trip on hand when the phone is behind the store day', () => {
+    // 01:30 in New York on Dec 13 is still 20:30 on Dec 12 in Honolulu.
+    vi.stubEnv('TZ', 'Pacific/Honolulu')
+    const phoneToday = '2026-12-12'
+    const storeToday = '2026-12-13'
+    const trip: PlacedOrder = {
+      ...placed(3, '2026-12-13', '2026-12-14', '2026-12-13T06:30:00Z'),
+      in_person: true,
+      meals: oneMeal,
+    }
+    const next = nextOrder(4, '2026-12-14', '2026-12-13')
+
+    expect(phase(trip, phoneToday, storeToday)).toBe('onhand')
+    expect(placedTitle(trip, false, [trip], storeToday)).toBe('1 meal on hand')
+    expect(onHand([trip], phoneToday, storeToday)).toEqual({ meals: '1 meal', through: '2026-12-13' })
+    expect(homeStrip([trip], next, phoneToday, storeToday).find((day) => day.date === '2026-12-13')).toMatchObject({
+      coveredBy: 3,
+      coverAhead: false,
+    })
+  })
+
+  it('preserves phone-local day behavior for regular deliveries', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin')
+    const phoneToday = '2026-12-13'
+    const storeToday = '2026-12-12'
+    const finished = placed(2, '2026-12-12', '2026-12-13', '2026-12-10T15:00:00Z')
+    const arriving = placed(3, '2026-12-13', '2026-12-16', '2026-12-11T15:00:00Z')
+    const next = nextOrder(4, '2026-12-16', '2026-12-15')
+
+    expect(phase(finished, phoneToday, storeToday)).toBe('done')
+    expect(phase(arriving, phoneToday, storeToday)).toBe('arriving')
+    expect(homeCards([finished, arriving], next, phoneToday, ME, storeToday).map((card) =>
+      card.kind === 'placed' ? `order ${card.order.number}` : 'next',
+    )).toEqual(['order 3', 'next'])
   })
 })

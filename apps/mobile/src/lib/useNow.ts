@@ -16,14 +16,20 @@ export function useNow(intervalMs: number): Date {
 const DAY_CHECK_MS = 60_000
 
 /**
- * Today in the phone's time zone, kept current while the component is mounted
- * (so a screen left open moves on at midnight). It re-renders only when the day changes.
+ * Today in `timeZone` (or the phone's time zone when omitted), kept current
+ * while the component is mounted (so a screen left open moves on at midnight).
+ * It re-renders only when the day changes.
  */
-export function useToday(): ISODate {
-  const [today, setToday] = useState(() => localDate(new Date()))
+export function useToday(timeZone?: string): ISODate {
+  const [state, setState] = useState(() => ({ timeZone, day: localDate(new Date(), timeZone) }))
+  const day = state.timeZone === timeZone ? state.day : localDate(new Date(), timeZone)
   useEffect(() => {
-    const timer = setInterval(() => setToday(localDate(new Date())), DAY_CHECK_MS)
+    const update = () => {
+      const next = localDate(new Date(), timeZone)
+      setState((current) => (current.timeZone === timeZone && current.day === next ? current : { timeZone, day: next }))
+    }
+    const timer = setInterval(update, DAY_CHECK_MS)
     return () => clearInterval(timer)
-  }, [])
-  return today
+  }, [timeZone])
+  return day
 }

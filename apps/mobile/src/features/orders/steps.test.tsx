@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { OrderSession } from './lock'
+import { ListStep } from './ListStep'
+import { FinishShopping } from './FinishShopping'
+import { describe, expect, it, vi } from 'vitest'
 import type { GroceryOrder, Job, ShoppingItem } from '../../lib/api/types'
 import { stepShown } from './steps'
 
@@ -78,6 +83,12 @@ const list = (current: boolean) => ({
 })
 
 describe('stepShown', () => {
+  it('resumes an in-person trip without entering delivery or triggering a quote', () => {
+    const trip = order({ shopping_list: list(true), reached_step: 'review', in_person: true })
+    expect(stepShown(trip, undefined)).toBe('list')
+    expect(stepShown(trip, 'delivery')).toBe('list')
+  })
+
   it('shows the step the member is at when the order supports it', () => {
     const ready = order({ shopping_list: list(true) })
     for (const step of ['pick', 'servings', 'list', 'delivery', 'next', 'review'] as const) {
@@ -118,4 +129,38 @@ describe('stepShown', () => {
       expect(stepShown(order({ shopping_list: { ...list(true), shop: null } }), step)).toBe('list')
     }
   })
+})
+
+vi.mock('../../lib/auth/neonAuth', () => ({ neonAuth: {} }))
+vi.mock('../../lib/log', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock('../notifications/notifications', () => ({ useNotifiedOfJob: vi.fn() }))
+vi.mock('../settings/settings', () => ({ useHousehold: () => ({ shown: { decide_by_offset_days: 1 } }) }))
+
+it('offers Finish with an unmatched ingredient and lists exactly what will be skipped', () => {
+  const items = [
+    { ...onions, checked: true },
+    { ...onions, id: 'lime', name: 'Limes', not_found: true, product: null },
+  ]
+  const trip = order({ in_person: true, shopping_list: { ...list(true), items } })
+  const actions = { onBack: vi.fn(), onClose: vi.fn() }
+  const screen = (finish: boolean) => renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <OrderSession value="phone">
+        {finish ? <FinishShopping {...actions} order={trip} shopId="shop" items={items} /> :
+          <ListStep {...actions} order={trip} onShowProducts={vi.fn()} onOpenProduct={vi.fn()} onOpenMeal={vi.fn()} onNext={vi.fn()} />}
+      </OrderSession>
+    </QueryClientProvider>,
+  )
+  const shopping = screen(false)
+  expect(shopping).toContain('aria-checked="true"')
+  expect(shopping).toContain('Wegmans Onions, Yellow')
+  expect(shopping).toContain('No match')
+  expect(shopping).toContain('1 of 2 checked')
+  expect(shopping).toContain('>Finish</button>')
+  const finish = screen(true)
+  expect(finish).toContain('1 item will be skipped')
+  expect(finish).toContain('Limes')
+  expect(finish).not.toContain('yellow onions')
+  expect(finish).toContain('Next order date')
+  expect(finish).toContain('>Confirm</button>')
 })

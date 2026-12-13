@@ -596,7 +596,9 @@ def list_problem(session: Session, order_id: UUID) -> str | None:
     return None
 
 
-def shopped_problem(session: Session, order_id: UUID) -> str | None:
+def shopped_problem(
+    session: Session, order_id: UUID, *, in_person_shop: UUID | None = None
+) -> str | None:
     """Why the draft's list isn't ready to order: not the list for its picks, not
     shopped yet, or with items the store doesn't have still to decide on."""
     if (problem := list_problem(session, order_id)) is not None:
@@ -613,6 +615,13 @@ def shopped_problem(session: Session, order_id: UUID) -> str | None:
             return delivery.ADDRESS_REQUIRED
         if shop.delivery_address != household.delivery_address:
             return delivery.ADDRESS_CHANGED
+    if in_person_shop is not None:
+        # Missing matches can still be found in the store, or left unchecked.
+        if shop.id != in_person_shop:
+            return "The products changed. Review the shopping list again."
+        return None
+    if order.in_person:
+        return "Leave the in-person checklist before choosing delivery."
     undecided = [
         item.name
         for item in products.items_to_buy(session, build.id)
@@ -622,6 +631,88 @@ def shopped_problem(session: Session, order_id: UUID) -> str | None:
         store = get_settings().instacart_store
         return f"Decide on what {store} doesn't have: {', '.join(undecided)}."
     return None
+
+
+def set_in_person(
+    session: Session,
+    household_id: UUID,
+    order_id: UUID,
+    orderer: Orderer,
+    shop_id: UUID,
+    enabled: bool,
+) -> GroceryOrder:
+    """Return to the list when reopening, even if delivery was reviewed earlier."""
+    from bite_planner.meal_edits import require_resolved
+
+    order = lock_draft(session, household_id, order_id, orderer)
+    require_resolved(session, order)
+    if problem := shopped_problem(session, order_id, in_person_shop=shop_id):
+        session.rollback()
+        raise NotReady(problem)
+    order.in_person = enabled
+    order.reached_step = OrderStep.LIST
+    session.commit()
+    return order
+
+
+def finish_shopping(
+    session: Session,
+    household_id: UUID,
+    order_id: UUID,
+    orderer: Orderer,
+    shop_id: UUID,
+    day: date,
+    next_delivery: date,
+    checks: dict[UUID, bool],
+) -> GroceryOrder:
+    """Complete a trip under the draft lock, without authorizing a store purchase."""
+    from bite_planner.meal_edits import require_resolved
+
+    order = lock_order(session, household_id, order_id)
+    if order is None:
+        session.rollback()
+        raise OrderNotFound("No such order.")
+    if order.status == GroceryOrderStatus.PLACED:
+        session.rollback()
+        if order.in_person:
+            return order  # A retry after losing the confirmation response.
+        raise OrderPlaced("This order was already placed for delivery.")
+    _check_session(session, order, orderer)
+    require_resolved(session, order)
+    if not order.in_person or not picks(session, order.id):
+        session.rollback()
+        raise NotReady("Open the in-person checklist before finishing.")
+    if problem := shopped_problem(session, order_id, in_person_shop=shop_id):
+        session.rollback()
+        raise NotReady(problem)
+    shop = session.get_one(Job, shop_id)
+    assert shop.build_id is not None
+    items = products.items_to_buy(session, shop.build_id)
+    if checks != {item.id: item.checked for item in items}:
+        session.rollback()
+        raise NotReady("The checklist changed. Review it again before finishing.")
+    if day != delivery_now().date() or next_delivery <= day:
+        session.rollback()
+        raise NotReady("The shopping day must be today and the next order must be later.")
+    order.delivery_date, order.delivery_by, order.next_delivery_date = day, None, next_delivery
+    order.status = GroceryOrderStatus.PLACED
+    order.placed_at, order.placed_by = utc_now(), orderer.user_id
+    # Same terminal state as legacy fulfilled orders without an Instacart receipt.
+    order.book_state = BookState.BOOKED
+    _clear_lock(order)
+    session.commit()
+    log.info(
+        "grocery_order.shopped_in_person",
+        extra={
+            "grocery_order_id": str(order_id),
+            "user_id": str(orderer.user_id),
+            "checked": sum(checks.values()),
+            "items": len(checks),
+            "delivery_date": day,
+            "next_delivery_date": next_delivery,
+        },
+    )
+    return order
 
 
 def change_item(
@@ -635,13 +726,14 @@ def change_item(
     quantity: float | None,
     count: int | None = None,
     alternative: str | None = None,
+    checked: bool | None = None,
 ) -> None:
     """Take an item off the draft's list (or put it back; for a product, don't buy
     it), change how much of it to buy (the amount worked out for the recipes
     resets it), how many of its product to buy, or switch its product to one of
     its alternatives (by product id). Only the current list's items to buy can
     change: a list made for other picks is about to be replaced."""
-    lock_draft(session, household_id, order_id, orderer)
+    order = lock_draft(session, household_id, order_id, orderer)
     newest = shopping.newest_build(session, order_id)
     item = session.get(ShoppingListItem, item_id)
     if item is None or newest is None or item.job_id != newest.id or item.on_hand:
@@ -654,6 +746,18 @@ def change_item(
     if shop is not None and shop.status in (JobStatus.PENDING, JobStatus.RUNNING):
         session.rollback()
         raise ListNotCurrent("The list is being shopped; wait for it to finish.")
+    if checked is not None:
+        if (
+            not order.in_person
+            or item.removed
+            or shop is None
+            or shop.status != JobStatus.SUCCEEDED
+        ):
+            session.rollback()
+            raise ListNotCurrent("This item is not on the active checklist.")
+        item.checked = checked
+    if removed is not None or quantity is not None or count is not None or alternative is not None:
+        item.checked = False
     if removed is not None:
         item.removed = removed
     if alternative is not None:
