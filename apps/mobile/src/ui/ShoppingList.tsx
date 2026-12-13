@@ -372,7 +372,8 @@ export function StoreChecklist({ items, amount, onCheck, disabled, recipes }: {
           title={picking ? `Recipes with ${picking.name}` : ''}
           footer={<Button block variant="plain" onClick={() => setPickingId(null)}>Cancel</Button>}>
           {picking && recipesFor(picking).map((id) => (
-            <Button key={id} block variant="secondary" onClick={() => { setPickingId(null); recipes.onOpen(id) }}>
+            <Button key={id} block variant="secondary" className={styles.choice}
+              onClick={() => { setPickingId(null); recipes.onOpen(id) }}>
               {recipes.names.get(id)}
             </Button>
           ))}

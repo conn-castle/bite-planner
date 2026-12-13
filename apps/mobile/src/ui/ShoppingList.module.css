@@ -376,6 +376,15 @@ button.checkRow { cursor: pointer; }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* A choice in the recipe picker: a long recipe name wraps inside the button. */
+button.choice {
+  height: auto;
+  min-height: 50px;
+  padding-block: 10px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 346px) {
   .checkRow { gap: 7px; margin-inline: 10px; width: calc(100% - 20px); }
