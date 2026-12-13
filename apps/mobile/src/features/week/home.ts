@@ -21,11 +21,25 @@ export function coveringFrom(today: ISODate): ISODate {
   return addDays(today, -STRIP_PAST_DAYS)
 }
 
+/** Calendar day used for a placed order's progress: the store's day for in-person trips, the phone's otherwise. */
+export function orderToday(
+  order: Pick<PlacedOrder, 'in_person'>,
+  today: ISODate,
+  storeToday: ISODate = today,
+): ISODate {
+  return order.in_person ? storeToday : today
+}
+
 /** Where a placed order is, on a day: its groceries on the way, arriving, its meals on hand, or finished. */
-export function phase(order: Pick<PlacedOrder, 'delivery_date' | 'next_delivery_date' | 'in_person'>, today: ISODate): TrackPhase {
-  if (today < order.delivery_date) return 'waiting'
-  if (today === order.delivery_date && !order.in_person) return 'arriving'
-  return today < order.next_delivery_date ? 'onhand' : 'done'
+export function phase(
+  order: Pick<PlacedOrder, 'delivery_date' | 'next_delivery_date' | 'in_person'>,
+  today: ISODate,
+  storeToday: ISODate = today,
+): TrackPhase {
+  const current = orderToday(order, today, storeToday)
+  if (current < order.delivery_date) return 'waiting'
+  if (current === order.delivery_date && !order.in_person) return 'arriving'
+  return current < order.next_delivery_date ? 'onhand' : 'done'
 }
 
 /**
@@ -73,13 +87,18 @@ export function lastCovered(placed: PlacedOrder[]): ISODate | null {
   }, null)
 }
 
-/** The calendar day, on the phone, that an order was placed. */
-export function placedOn(order: Pick<PlacedOrder, 'placed_at'>): ISODate {
-  return localDate(new Date(order.placed_at))
+/** The calendar day an order was placed: the store's shopping day for in-person trips, the phone's day otherwise. */
+export function placedOn(order: Pick<PlacedOrder, 'placed_at' | 'delivery_date' | 'in_person'>): ISODate {
+  return order.in_person ? order.delivery_date : localDate(new Date(order.placed_at))
 }
 
 /** The strip's days: which order's meals cover each, and what happens on it. */
-export function homeStrip(placed: PlacedOrder[], next: NextOrder, today: ISODate): BarDay[] {
+export function homeStrip(
+  placed: PlacedOrder[],
+  next: NextOrder,
+  today: ISODate,
+  storeToday: ISODate = today,
+): BarDay[] {
   const start = placed.reduce((first, order) => (order.delivery_date < first ? order.delivery_date : first), coveringFrom(today))
   return dateRange(start, addDays(today, STRIP_FUTURE_DAYS)).map((date) => {
     const cover = coverOf(placed, date)
@@ -95,7 +114,7 @@ export function homeStrip(placed: PlacedOrder[], next: NextOrder, today: ISODate
     return {
       date,
       coveredBy: cover?.number ?? null,
-      coverAhead: cover !== undefined && phase(cover, today) === 'waiting',
+      coverAhead: cover !== undefined && phase(cover, today, storeToday) === 'waiting',
       selectable: true,
       past: date < today,
       tag: date === today ? 'today' : null,
@@ -155,14 +174,15 @@ export function homeCards(
   next: NextOrder,
   today: ISODate,
   userId: string | undefined,
+  storeToday: ISODate = today,
 ): HomeCard[] {
   const ranked: { card: HomeCard; rank: number; date: ISODate | null }[] = placed
     // Finished orders leave Home, unless the store couldn't book one: it needs someone still.
-    .filter((order) => phase(order, today) !== 'done' || needsAttention(order.book_state))
+    .filter((order) => phase(order, today, storeToday) !== 'done' || needsAttention(order.book_state))
     .map((order) => ({
       card: { kind: 'placed', order, top: false },
       // One the store couldn't book needs someone first.
-      rank: needsAttention(order.book_state) ? 0.5 : { waiting: 9, arriving: 8, onhand: 9.5, done: 99 }[phase(order, today)],
+      rank: needsAttention(order.book_state) ? 0.5 : { waiting: 9, arriving: 8, onhand: 9.5, done: 99 }[phase(order, today, storeToday)],
       date: order.delivery_date,
     }))
   ranked.push({ card: { kind: 'next', top: false }, rank: nextRank(next, today, userId), date: next.target_date })
@@ -170,7 +190,7 @@ export function homeCards(
 
   const cards = ranked.map(({ card }) => card)
   const top = cards.find(
-    (card) => card.kind === 'next' || phase(card.order, today) !== 'onhand' || needsAttention(card.order.book_state),
+    (card) => card.kind === 'next' || phase(card.order, today, storeToday) !== 'onhand' || needsAttention(card.order.book_state),
   )
   return top ? [{ ...top, top: true }, ...cards.filter((card) => card !== top)] : cards
 }
@@ -185,8 +205,15 @@ function nextRank(next: NextOrder, today: ISODate, userId: string | undefined): 
 }
 
 /** Today's order's meals ("3 meals") and the last day they cover, if an order covers today. */
-export function onHand(placed: PlacedOrder[], today: ISODate): { meals: string; through: ISODate } | null {
-  const cover = coverOf(placed, today)
+export function onHand(
+  placed: PlacedOrder[],
+  today: ISODate,
+  storeToday: ISODate = today,
+): { meals: string; through: ISODate } | null {
+  const cover = placed.find((order) => {
+    const current = orderToday(order, today, storeToday)
+    return order.delivery_date <= current && current < order.next_delivery_date
+  })
   return cover ? { meals: plural(cover.meals.length, 'meal'), through: addDays(cover.next_delivery_date, -1) } : null
 }
 

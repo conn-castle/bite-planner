@@ -16,13 +16,14 @@ interface NextCardProps {
   next: NextOrder
   placed: PlacedOrder[]
   today: ISODate
+  storeToday?: ISODate
   /** The next step on Home. */
   top: boolean
   onStart: () => void
 }
 
 /** The next order before anyone starts it: when to decide by, and a way to start. */
-export function NextCard({ next, placed, today, top, onStart }: NextCardProps) {
+export function NextCard({ next, placed, today, storeToday = today, top, onStart }: NextCardProps) {
   const decideBy = next.decide_by_date
   const target = next.target_date
   if (decideBy === null || target === null) return <WelcomeCard onStart={onStart} />
@@ -31,7 +32,7 @@ export function NextCard({ next, placed, today, top, onStart }: NextCardProps) {
   const days = daysBetween(today, decideBy)
   const last = lastCovered(placed)
   // Today's meals, and the last day they cover.
-  const hand = onHand(placed, today)
+  const hand = onHand(placed, today, storeToday)
   const handLine = hand ? `Your ${hand.meals} on hand last through ${through(hand.through, today)}. ` : ''
   const countdown = <Countdown days={days} tone={now === 'soon' || now === 'remind' ? 'accent' : 'quiet'} />
   // Reminders: to everyone once they've started; when they start, before.
@@ -68,7 +69,7 @@ export function NextCard({ next, placed, today, top, onStart }: NextCardProps) {
         aside={countdown}
       >
         <OrderCardBody>
-          {last !== null && last < today && (
+          {!hand && last !== null && last < today && (
             <OrderCardLine icon="alert" tone="danger">
               No meals on hand since {formatDate(addDays(last, 1), 'short')}
             </OrderCardLine>

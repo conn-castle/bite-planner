@@ -23,6 +23,20 @@ describe('localDate', () => {
     // 11:30 PM on Sep 25 in New York is already Sep 26 in UTC.
     expect(localDate(new Date('2026-09-26T03:30:00Z'))).toBe('2026-09-25')
   })
+
+  it('uses an explicit time zone independently of the phone', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin')
+    // 22:30 on Dec 12 in New York is already 04:30 on Dec 13 in Berlin.
+    const at = new Date('2026-12-13T03:30:00Z')
+    expect(localDate(at)).toBe('2026-12-13')
+    expect(localDate(at, 'America/New_York')).toBe('2026-12-12')
+
+    vi.stubEnv('TZ', 'Pacific/Honolulu')
+    // 01:30 on Dec 13 in New York is still 20:30 on Dec 12 in Honolulu.
+    const early = new Date('2026-12-13T06:30:00Z')
+    expect(localDate(early)).toBe('2026-12-12')
+    expect(localDate(early, 'America/New_York')).toBe('2026-12-13')
+  })
 })
 
 describe('addDays and daysBetween', () => {

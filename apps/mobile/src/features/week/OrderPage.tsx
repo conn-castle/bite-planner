@@ -21,7 +21,7 @@ import { OrderFlowModal } from '../orders/OrderFlow'
 import { lockedByOther } from '../orders/lock'
 import { useNextOrder, usePlacedOrders } from '../orders/orders'
 import { useSession } from '../session/session'
-import { byWhom, coverage, coveringFrom, followingOrder, placedOn, placedTitle } from './home'
+import { byWhom, coverage, coveringFrom, followingOrder, orderToday, placedOn, placedTitle } from './home'
 import styles from './OrderPage.module.css'
 import { PlacedTrack } from './PlacedCard'
 
@@ -41,6 +41,7 @@ export function OrderPage({ tab }: { tab: OrderTab }) {
   // The list the tab it's opened from already has: Home's recent orders, or History's.
   const placed = usePlacedOrders(tab.href === '/week' ? coveringFrom(today) : undefined)
   const next = useNextOrder()
+  const storeToday = useToday(next.data?.delivery_time_zone)
   const order = placed.data?.find((each) => each.id === orderId)
   const router = useIonRouter()
   // The flow: for the next order, or for this one, back in the draft to change it
@@ -61,7 +62,7 @@ export function OrderPage({ tab }: { tab: OrderTab }) {
           order={order}
           placed={placed.data ?? []}
           next={next.data}
-          today={today}
+          today={orderToday(order, today, storeToday)}
           base={tab.href}
           onOpenFlow={setFlow}
         />

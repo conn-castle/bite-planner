@@ -32,7 +32,7 @@ import {
   useYourReminder,
 } from '../notifications/notifications'
 import { useSession } from '../session/session'
-import { coveringFrom, dayCaption, homeCards, homeStrip } from './home'
+import { coveringFrom, dayCaption, homeCards, homeStrip, orderToday } from './home'
 import { NextCard } from './NextCard'
 import { PlacedCard } from './PlacedCard'
 import styles from './WeekPage.module.css'
@@ -54,6 +54,7 @@ export function WeekPage() {
   useIonViewDidEnter(() => setShown(true))
   useIonViewDidLeave(() => setShown(false))
   const next = useNextOrder(shown ? LOCK_RENEW_MS : false)
+  const storeToday = useToday(next.data?.delivery_time_zone)
   const placed = usePlacedOrders(coveringFrom(today))
   const discard = useDiscardOrder()
   const router = useIonRouter()
@@ -214,6 +215,7 @@ export function WeekPage() {
           next={next.data}
           placed={placed.data}
           today={today}
+          storeToday={storeToday}
           onStart={() => openFlow()}
           onDiscard={confirmDiscard}
           discarding={discard.isPending}
@@ -236,6 +238,7 @@ interface HomeProps {
   next: NextOrder
   placed: PlacedOrder[]
   today: ISODate
+  storeToday: ISODate
   onStart: () => void
   onDiscard: (draft: GroceryOrder) => void
   discarding: boolean
@@ -243,13 +246,13 @@ interface HomeProps {
   onOpenMeal: (meal: PlacedMeal) => void
 }
 
-function Home({ next, placed, today, onStart, onDiscard, discarding, onOpenOrder, onOpenMeal }: HomeProps) {
+function Home({ next, placed, today, storeToday, onStart, onDiscard, discarding, onOpenOrder, onOpenMeal }: HomeProps) {
   const userId = useSession().data?.user.id
   const [chosenDay, setChosenDay] = useState<ISODate | null>(null)
   // Cards whose meals were folded or unfolded from how they start (the top card open, the rest folded).
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set())
-  const days = useMemo(() => homeStrip(placed, next, today), [placed, next, today])
-  const cards = useMemo(() => homeCards(placed, next, today, userId), [placed, next, today, userId])
+  const days = useMemo(() => homeStrip(placed, next, today, storeToday), [placed, next, today, storeToday])
+  const cards = useMemo(() => homeCards(placed, next, today, userId, storeToday), [placed, next, today, userId, storeToday])
   const theirLock = lockedByOther(next.draft, userId)
   const shownDay = chosenDay ?? today
 
@@ -281,7 +284,7 @@ function Home({ next, placed, today, onStart, onDiscard, discarding, onOpenOrder
               top={card.top}
               placed={placed}
               next={next}
-              today={today}
+              today={orderToday(card.order, today, storeToday)}
               userId={userId}
               mealsOpen={card.top !== toggled.has(card.order.id)}
               onToggleMeals={() => toggle(card.order.id)}
@@ -301,7 +304,7 @@ function Home({ next, placed, today, onStart, onDiscard, discarding, onOpenOrder
               discarding={discarding}
             />
           ) : (
-            <NextCard key="next" next={next} placed={placed} today={today} top={card.top} onStart={onStart} />
+            <NextCard key="next" next={next} placed={placed} today={today} storeToday={storeToday} top={card.top} onStart={onStart} />
           ),
         )}
       </CardStack>

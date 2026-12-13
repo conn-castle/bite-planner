@@ -1,7 +1,7 @@
 import { onlineManager } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 import type { GroceryOrder, ISODate, ShoppingItem } from '../../lib/api/types'
-import { addDays, daysBetween, formatDate } from '../../lib/dates'
+import { addDays, daysBetween, formatDate, localDate } from '../../lib/dates'
 import { plural } from '../../lib/format'
 import { useNow } from '../../lib/useNow'
 import { Button } from '../../ui/Button'
@@ -11,7 +11,7 @@ import { FieldLabel } from '../../ui/FieldLabel'
 import { Group, Row } from '../../ui/Group'
 import { Notice } from '../../ui/Notice'
 import { useHousehold } from '../settings/settings'
-import { defaultNextDeliveryDate, nextDeliveryBar, storeDateTime } from './dates'
+import { defaultNextDeliveryDate, nextDeliveryBar } from './dates'
 import { FlowFrame, FooterSummary } from './FlowFrame'
 import { checklist, storeName } from './list'
 import styles from './ListStep.module.css'
@@ -32,7 +32,7 @@ export function FinishShopping({ order, shopId, items, onBack, onClose }: Finish
   const place = usePlaceOrder()
   const saving = useEditsPending()
   const online = useSyncExternalStore(onlineManager.subscribe, () => onlineManager.isOnline(), () => true)
-  const today = storeDateTime(useNow(30_000), order.delivery_time_zone).slice(0, 10)
+  const today = localDate(useNow(30_000), order.delivery_time_zone)
   const meals = order.picks.length
   const suggested = defaultNextDeliveryDate(today, meals)
   const [selected, setSelected] = useState<ISODate | null>(null)
