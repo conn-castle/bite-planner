@@ -292,3 +292,60 @@ span.pictureTile {
   background: var(--bp-ink);
   color: var(--bp-on-ink);
 }
+
+.checkRow {
+  min-height: 74px;
+  width: calc(100% - 28px);
+  text-align: left;
+  color: inherit;
+  background: var(--bp-bg);
+  border: 0;
+  border-bottom: 0.5px solid var(--bp-hairline);
+  font: inherit;
+}
+
+button.checkRow { cursor: pointer; }
+.checkRow:last-child { border-bottom: 0; }
+.checkRow small {
+  margin-top: 2px;
+  color: var(--bp-ink-2);
+  font-size: 13px;
+  line-height: 1.32;
+  white-space: normal;
+}
+.checkRow b { font-size: 16px; font-weight: 650; }
+.checkRow .name { overflow-wrap: anywhere; }
+.circle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border: 2px solid var(--bp-ink-3);
+  border-radius: 50%;
+  font-size: 18px;
+}
+.checked .circle {
+  background: var(--bp-success);
+  border-color: var(--bp-success);
+  color: var(--bp-bg);
+}
+.checked b { color: var(--bp-ink-2); text-decoration: line-through; }
+.checked img { opacity: 0.6; }
+.qty { font-size: 15px; font-weight: 650; max-width: 28%; overflow-wrap: anywhere; }
+.placeholder {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  color: var(--bp-ink-2);
+  background: var(--bp-fill);
+  border-radius: 10px;
+  font-size: 24px;
+}
+
+@media (max-width: 346px) {
+  .checkRow { gap: 7px; margin-inline: 10px; width: calc(100% - 20px); }
+  .qty { font-size: 13px; }
+}

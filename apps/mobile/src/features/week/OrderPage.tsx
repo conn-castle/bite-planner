@@ -16,7 +16,7 @@ import { MealRow } from '../meals/MealRow'
 import { recipeCacheContext } from '../meals/servings'
 import { BOOK_STATE_ICON, BOOK_STATE_LABEL, changeable, needsAttention } from '../orders/booking'
 import { BookingGroup } from '../orders/BookingGroup'
-import { listCounts } from '../orders/list'
+import { checklist, listCounts } from '../orders/list'
 import { OrderFlowModal } from '../orders/OrderFlow'
 import { lockedByOther } from '../orders/lock'
 import { useNextOrder, usePlacedOrders } from '../orders/orders'
@@ -112,7 +112,7 @@ function PlacedOrderView({ order, placed, next, today, base, onOpenFlow }: Place
       <OrderCard
         number={order.number}
         look="placed"
-        chip={
+        chip={order.in_person ? <Chip tone="success" icon="bag">Shopped in person</Chip> :
           <Chip icon={BOOK_STATE_ICON[state]} tone={needsAttention(state) ? 'danger' : 'default'}>
             {BOOK_STATE_LABEL[state]}
           </Chip>
@@ -125,11 +125,11 @@ function PlacedOrderView({ order, placed, next, today, base, onOpenFlow }: Place
         </div>
       </OrderCard>
 
-      <BookingGroup
+      {!order.in_person && <BookingGroup
         order={order}
         onChanged={(step) => onOpenFlow({ orderId: order.id, startAt: step })}
         onCancelled={() => router.goBack()}
-      />
+      />}
 
       <Group
         title="Meals"
@@ -149,12 +149,14 @@ function PlacedOrderView({ order, placed, next, today, base, onOpenFlow }: Place
       </Group>
 
       <Group
-        title="Delivery"
+        title={order.in_person ? 'In person at Wegmans' : 'Delivery'}
         footerIcon="lock"
         footer={changeable(state) ? 'To change it, change the order (above).' : 'Placed orders are read-only.'}
       >
-        <Row label="Delivery date" detail={formatDate(order.delivery_date, 'medium')} />
-        <Row label="Next delivery" detail={formatDate(order.next_delivery_date, 'medium')} />
+        {order.in_person
+          ? <Row label="Shopped" detail={`${formatDate(order.delivery_date, 'medium')} · ${byWhom(order.placed_by, userId)}`} />
+          : <Row label="Delivery date" detail={formatDate(order.delivery_date, 'medium')} />}
+        <Row label={order.in_person ? 'Next order' : 'Next delivery'} detail={formatDate(order.next_delivery_date, 'medium')} />
         {order.shopping_list.length > 0 && (
           <Row
             label="Shopping list"
@@ -163,14 +165,14 @@ function PlacedOrderView({ order, placed, next, today, base, onOpenFlow }: Place
             onClick={() => router.push(`${base}/orders/${order.id}/list`)}
           />
         )}
-        <Row label="Placed" detail={`${formatDate(placedOn(order), 'medium')} · ${byWhom(order.placed_by, userId)}`} />
+        {!order.in_person && <Row label="Placed" detail={`${formatDate(placedOn(order), 'medium')} · ${byWhom(order.placed_by, userId)}`} />}
       </Group>
 
       {following?.kind === 'placed' && (
         <Group title="Next order">
           <Row
-            label={`Order ${following.order.number} · delivery ${formatDate(following.order.delivery_date, 'medium')}`}
-            sub="Order placed"
+            label={`Order ${following.order.number} · ${following.order.in_person ? 'shopped' : 'delivery'} ${formatDate(following.order.delivery_date, 'medium')}`}
+            sub={following.order.in_person ? 'Shopped in person' : 'Order placed'}
             chevron
             onClick={() => router.push(`${base}/orders/${following.order.id}`)}
           />
@@ -199,6 +201,7 @@ function PlacedOrderView({ order, placed, next, today, base, onOpenFlow }: Place
 
 /** "12 items · 2 removed": what an order's list ordered. */
 function listDetail(order: PlacedOrder): string {
+  if (order.in_person) return checklist(order.shopping_list).progress
   const { ordered, removed } = listCounts(order.shopping_list)
   return removed > 0 ? `${plural(ordered, 'item')} · ${removed} removed` : plural(ordered, 'item')
 }

@@ -73,6 +73,11 @@ The shopping list shopped at Instacart (not represented in the original mockup),
 - A placed order's list shows its products' tiles, read-only: no × and "Qty 2" in place of the stepper.
 - When the agent's work doesn't finish (meal ideas, the list, shopping), its waiting screen says so plainly and says what's kept ("We couldn't finish shopping at Wegmans this time. Your list is saved."), with Try again as a button of its own under the red notice; the error itself goes to the logs, not the screen. A list made but never shopped is shopped by itself on opening the step, like a list not yet made.
 
+In-person shopping at Wegmans
+
+- The product list footer offers Shop in person and Delivery. Only Delivery requires resolving missing products. The in-person list groups tappable rows by aisle with photos, package counts, recipe amounts, price estimates and progress. Back returns to product choices. Close keeps progress for Resume shopping on Home.
+- Finish opens a confirmation showing any unchecked items that will be skipped. The next order defaults to one day per meal from today and can be changed. Confirm marks the meals on hand today. Home, order details and History identify the trip as Shopped in person. The saved list distinguishes checked and skipped items.
+
 Delivery, booking, and tip (stage 3, updated 2026-10-18 by owner agreement; replaces the previous tomorrow minimum and later-arrival fallback):
 
 - Delivery reads a checkout quote and all offered days, including Today, and shows the remaining recorded windows. While checking, it uses the same full waiting screen as final review, with elapsed time, Close/Notify me, and notification taps returning to Delivery. The screen says the check can take a few minutes; it never presents an all-disabled picker while loading. Successful and failed checks notify the requester when notifications are enabled. Choosing a window saves its ending time as the latest authorized arrival. Dates beyond the offered horizon remain available for planning and say availability will be checked later. Times use the delivery address’s time zone. An expired saved date/time stays visible and requires an explicit replacement.

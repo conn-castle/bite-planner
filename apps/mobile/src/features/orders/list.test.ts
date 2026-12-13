@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Job, Product, ShoppingItem, ShoppingList } from '../../lib/api/types'
-import { itemAmount, listCounts, listState, mealNames, productTotals, readyList, totalShown, undecided } from './list'
+import { checklist, itemAmount, listCounts, listState, mealNames, productTotals, readyList, totalShown, undecided } from './list'
 
 const job = (status: Job['status']): Job => ({
   id: 'build',
@@ -149,4 +149,11 @@ describe('the shopped list', () => {
 
 it.each(['pending', 'running', 'failed'] satisfies Job['status'][])('starts for obsolete %s inputs instead of waiting or showing a false failure', (status: Job['status']) => {
   expect(listState({ ...list(status, false), source_current: false })).toBe('start')
+})
+
+it('keeps an unmatched item on the checklist and excludes staples and removals', () => {
+  const missing = item({ id: 'missing', name: 'curry leaves', product: null, not_found: true })
+  const trip = checklist([item({ checked: true }), missing, item({ removed: true }), item({ on_hand: true })])
+  expect(trip.left).toEqual([missing])
+  expect(trip.progress).toBe('1 of 2 checked')
 })

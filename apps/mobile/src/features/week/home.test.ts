@@ -329,3 +329,13 @@ describe('followingOrder', () => {
     expect(followingOrder(placed(1, '2026-09-14', '2026-09-18'), [third, fourth], next)).toBeNull()
   })
 })
+
+it('shows meals on hand immediately after a shopping trip without announcing a delivery', () => {
+  const trip = { ...placed(3, TODAY, '2026-09-27', TODAY + 'T12:00:00Z'), in_person: true }
+  expect(phase(trip, TODAY)).toBe('onhand')
+  const next = nextOrder(4, '2026-09-27', '2026-09-26')
+  expect(homeStrip([trip], next, TODAY).find((day) => day.date === TODAY)?.marks)
+    .not.toContainEqual({ kind: 'delivery', order: 3, placed: true })
+  expect(dayCaption([trip], next, TODAY, TODAY, null).lines)
+    .toEqual(['Order 3 meals · day 1 of 3', 'Order 3 shopped in person'])
+})

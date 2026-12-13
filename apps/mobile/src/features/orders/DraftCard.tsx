@@ -10,6 +10,7 @@ import { OrderCard, OrderCardActions, OrderCardBody, OrderCardLine } from '../..
 import { ProgressBar } from '../../ui/ProgressBar'
 import { useNotifiedOfJob, useYourReminder } from '../notifications/notifications'
 import { newestBatchState, pickedMeals, suggestions } from './batches'
+import { checklist, listState, storeName } from './list'
 import { defaultDeliveryDate } from './dates'
 import styles from './DraftCard.module.css'
 
@@ -41,7 +42,8 @@ export function DraftCard({ order, userId, today, onContinue, onDiscard, discard
   const delivery = defaultDeliveryDate(order)
   const forDelivery = delivery === null ? 'your first delivery' : `${formatDate(delivery, 'weekday')}'s delivery`
 
-  const title =
+  const shopping = order.in_person && listState(order.shopping_list) === 'ready'
+  const title = shopping ? `Shopping at ${storeName(order)}` :
     picks > 0
       ? 'Finish your order'
       : ideas > 0
@@ -49,7 +51,7 @@ export function DraftCard({ order, userId, today, onContinue, onDiscard, discard
         : working
           ? 'Your meal ideas are on the way'
           : 'Pick meals'
-  const subtitle =
+  const subtitle = shopping ? `${plural(picks, 'meal')} · ${checklist(order.shopping_list?.items ?? []).progress}` :
     picks > 0
       ? `${plural(picks, 'meal')} added for ${forDelivery}. Next, choose each meal's servings and the delivery dates.`
       : ideas > 0
@@ -59,7 +61,7 @@ export function DraftCard({ order, userId, today, onContinue, onDiscard, discard
               notified ? "You can leave; we'll notify you when they're ready." : "You can leave; they'll be here when you come back."
             }`
           : 'No meals added yet.'
-  const chip =
+  const chip = shopping ? <Chip tone="accent" icon="bag">In progress</Chip> :
     look === 'late' ? (
       <Chip tone="danger" icon="alert">
         Overdue
@@ -122,7 +124,7 @@ export function DraftCard({ order, userId, today, onContinue, onDiscard, discard
           ))}
         <OrderCardActions>
           <Button variant={late ? 'danger' : look === 'ready' ? 'accent' : 'primary'} block onClick={onContinue}>
-            {picks > 0 ? 'Continue order' : ideas > 0 ? 'Pick meals' : working ? 'Watch progress' : 'Continue order'}
+            {shopping ? 'Resume shopping' : picks > 0 ? 'Continue order' : ideas > 0 ? 'Pick meals' : working ? 'Watch progress' : 'Continue order'}
           </Button>
           <button type="button" className={`${styles.discard} bp-hit`} onClick={onDiscard} disabled={discarding}>
             Discard draft

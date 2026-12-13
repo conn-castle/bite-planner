@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { Aisle, Product, ShoppingItem } from '../lib/api/types'
-import { formatMoney, isUndecided, isWeighed, productCost } from '../lib/products'
+import { formatMoney, isUndecided, isWeighed, productCost, productSize } from '../lib/products'
 import { CornerToggle } from './CornerToggle'
 import { Icon } from './Icon'
 import { Stepper } from './Stepper'
@@ -289,5 +289,61 @@ function ProductTile({ item, store, onOpen, edit }: ProductTileProps) {
         />
       )}
     </div>
+  )
+}
+
+/** The same aisle rows on a shopping trip and in its read-only record. */
+export function StoreChecklist({ items, amount, onCheck, disabled }: {
+  disabled?: boolean
+  items: ShoppingItem[]
+  amount: (item: ShoppingItem) => string
+  onCheck?: (item: ShoppingItem) => void
+}) {
+  return (
+    <>
+      {AISLES.map(({ aisle, name, color }) => {
+        const rows = items.filter((item) => item.aisle === aisle)
+        if (!rows.length) return null
+        return (
+          <section key={aisle} className={styles.card} style={aisleColors(color)}>
+            <h3 className={styles.aisle}>
+              {name}
+              <span className={styles.count}>{rows.filter((item) => item.checked).length} / {rows.length}</span>
+            </h3>
+            {rows.map((item) => {
+              const product = item.product
+              const need = amount(item)
+              const cost = product && productCost(product)
+              const detail = [need && `Need ${need}`, cost && `${cost}${product && isWeighed(product) ? ' est.' : ''}`]
+                .filter(Boolean).join(' · ')
+              const row = (
+                <>
+                  {onCheck && <span className={styles.circle}>{item.checked && <Icon name="check" />}</span>}
+                  {product ? <ProductPicture product={product} size="small" /> :
+                    <span className={styles.placeholder}><Icon name="ingredients" /></span>}
+                  <span className={styles.name}>
+                    <b>{item.name}</b>
+                    {product ? (
+                      <>
+                        <small>{[product.name, productSize(product)].filter(Boolean).join(' · ')}{!onCheck && ` × ${product.count}`}</small>
+                        {detail && <small>{detail}</small>}
+                      </>
+                    ) : <small>{onCheck ? 'No match · Look in store' : [need, 'No match'].filter(Boolean).join(' · ')}</small>}
+                  </span>
+                  <span className={styles.qty}>
+                    {onCheck ? (product ? `× ${product.count}` : need) : item.checked ? 'Checked' : 'Skipped'}
+                  </span>
+                </>
+              )
+              const className = `${styles.row} ${styles.checkRow} ${item.checked ? styles.checked : ''}`
+              return onCheck ? (
+                <button type="button" key={item.id} className={className} role="checkbox"
+                  aria-checked={!!item.checked} disabled={disabled} onClick={() => onCheck(item)}>{row}</button>
+              ) : <div key={item.id} className={className}>{row}</div>
+            })}
+          </section>
+        )
+      })}
+    </>
   )
 }

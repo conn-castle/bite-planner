@@ -228,6 +228,7 @@ const SET_MEAL = ['orders', 'set-meal']
 const SET_SERVINGS = ['orders', 'set-servings']
 const SET_DATES = ['orders', 'set-dates']
 const SET_NOT_FOR_US = ['orders', 'set-not-for-us']
+const SHOPPING_MODE = ['orders', 'shopping-mode']
 const PLACE = ['orders', 'place']
 const DISCARD = ['orders', 'discard']
 const CHANGE = ['orders', 'change']
@@ -307,6 +308,20 @@ export interface PlacedDates {
   delivery_by: ClockTime
   next_delivery_date: ISODate
 }
+export interface ShoppingMode extends InSession, OrderAction {
+  shopId: string
+  inPerson: boolean
+}
+
+export interface FinishShopping extends InSession, OrderAction {
+  checklist: {
+    shop_id: string
+    day: ISODate
+    next_delivery_date: ISODate
+    checks: Record<string, boolean>
+  }
+}
+
 export interface PlaceOrder extends InSession {
   orderId: string
   /** The dates and time shown when Place was tapped (they may be untouched defaults), saved with it. */
@@ -482,13 +497,23 @@ export function registerOrderMutations(queryClient: QueryClient) {
   // working when the member closes the flow.
   queryClient.setMutationDefaults(QUOTE, { ...startsJob('quote', 'orders.quote_started'), meta: NOT_PERSISTED })
 
+  queryClient.setMutationDefaults(SHOPPING_MODE, {
+    ...edit(({ orderId, shopId, inPerson, session }: ShoppingMode) =>
+      apiRequest<GroceryOrder>('PUT', `/v1/grocery-orders/${orderId}/list/in-person`,
+        { shop_id: shopId, in_person: inPerson }, session),
+    ),
+    networkMode: 'always',
+    meta: NOT_PERSISTED,
+  })
+
   queryClient.setMutationDefaults(
     SET_ITEM,
-    edit(({ orderId, itemId, removed, count, alternative, session }: SetItem) =>
+    edit(({ orderId, itemId, checked, removed, count, alternative, session }: SetItem) =>
       apiRequest<GroceryOrder>(
         'PATCH',
         `/v1/grocery-orders/${orderId}/list/items/${itemId}`,
         {
+          ...(checked === undefined ? {} : { checked }),
           ...(removed === undefined ? {} : { removed }),
           ...(count === undefined ? {} : { count }),
           ...(alternative === undefined ? {} : { alternative }),
@@ -509,8 +534,14 @@ export function registerOrderMutations(queryClient: QueryClient) {
     // With the dates on screen, which the server saves as it places the order, so
     // what's placed is what was shown. Placing an order that is already placed
     // returns it unchanged, so a resend is safe.
-    mutationFn: ({ orderId, dates, quoteId, session }: PlaceOrder) =>
-      apiRequest<GroceryOrder>('POST', `/v1/grocery-orders/${orderId}/place`, { ...dates, quote_id: quoteId } satisfies PlaceIn, session),
+    mutationFn: (request: PlaceOrder | FinishShopping) => {
+      const { orderId, session } = request
+      if ('checklist' in request) {
+        return apiRequest<GroceryOrder>('POST', `/v1/grocery-orders/${orderId}/finish-shopping`, request.checklist, session)
+      }
+      return apiRequest<GroceryOrder>('POST', `/v1/grocery-orders/${orderId}/place`,
+        { ...request.dates, quote_id: request.quoteId } satisfies PlaceIn, session)
+    },
     retry,
     scope: EDITS,
     onSuccess: async (order: GroceryOrder) => {
@@ -526,7 +557,7 @@ export function registerOrderMutations(queryClient: QueryClient) {
       ])
     },
     // Refused (e.g. the delivery date is no longer available): show the order as it is now.
-    onError: (_error: Error, { orderId }: PlaceOrder) => queryClient.invalidateQueries({ queryKey: orderKey(orderId) }),
+    onError: (_error: Error, { orderId }: PlaceOrder | FinishShopping) => refetchAfterPlaced(queryClient, orderId),
   })
 
   queryClient.setMutationDefaults(DISCARD, {
@@ -733,8 +764,12 @@ export function useSetItemError(): Error | null {
   return errors.at(-1) ?? null
 }
 
+export function useShoppingMode() {
+  return useMutation<GroceryOrder, Error, ShoppingMode>({ mutationKey: SHOPPING_MODE })
+}
+
 export function usePlaceOrder() {
-  return useMutation<GroceryOrder, Error, PlaceOrder>({ mutationKey: PLACE })
+  return useMutation<GroceryOrder, Error, PlaceOrder | FinishShopping>({ mutationKey: PLACE })
 }
 
 export function useDiscardOrder() {

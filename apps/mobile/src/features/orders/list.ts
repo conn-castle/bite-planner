@@ -109,3 +109,11 @@ export function replacesList(order: Pick<GroceryOrder, 'shopping_list' | 'jobs'>
   const reusable: boolean = list !== null && list.source_current && list.job.status !== 'failed'
   return !reusable && hasShoppingWork(order, 'build')
 }
+
+/** A missing product is still worth looking for in the store. */
+export function checklist(items: ShoppingItem[]) {
+  const active = items.filter((item) => !item.on_hand && !item.removed)
+  const left = active.filter((item) => !item.checked)
+  const checked = active.length - left.length
+  return { active, left, checked, progress: `${checked} of ${active.length} checked` }
+}

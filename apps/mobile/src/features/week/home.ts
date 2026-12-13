@@ -22,9 +22,9 @@ export function coveringFrom(today: ISODate): ISODate {
 }
 
 /** Where a placed order is, on a day: its groceries on the way, arriving, its meals on hand, or finished. */
-export function phase(order: Pick<PlacedOrder, 'delivery_date' | 'next_delivery_date'>, today: ISODate): TrackPhase {
+export function phase(order: Pick<PlacedOrder, 'delivery_date' | 'next_delivery_date' | 'in_person'>, today: ISODate): TrackPhase {
   if (today < order.delivery_date) return 'waiting'
-  if (today === order.delivery_date) return 'arriving'
+  if (today === order.delivery_date && !order.in_person) return 'arriving'
   return today < order.next_delivery_date ? 'onhand' : 'done'
 }
 
@@ -84,7 +84,7 @@ export function homeStrip(placed: PlacedOrder[], next: NextOrder, today: ISODate
   return dateRange(start, addDays(today, STRIP_FUTURE_DAYS)).map((date) => {
     const cover = coverOf(placed, date)
     const marks: DayMark[] = placed
-      .filter((order) => order.delivery_date === date)
+      .filter((order) => !order.in_person && order.delivery_date === date)
       .map((order): DayMark => ({ kind: 'delivery', order: order.number, placed: true }))
     if (next.target_date === date) marks.push({ kind: 'delivery', order: next.number, placed: false })
     if (next.decide_by_date === date) marks.push({ kind: 'decide', late: date < today })
@@ -125,7 +125,7 @@ export function dayCaption(
   }
   for (const arriving of placed.filter((o) => o.delivery_date === date)) {
     order ??= arriving.number
-    lines.push(`Order ${arriving.number} groceries arrive`)
+    if (!arriving.in_person) lines.push(`Order ${arriving.number} groceries arrive`)
   }
   if (next.target_date === date) {
     order ??= next.number
@@ -133,7 +133,9 @@ export function dayCaption(
   }
   if (next.decide_by_date === date) lines.push(`Decide Order ${next.number}`)
   if (remindsOn(next, date, today)) lines.push(reminderTime ? `Reminder ${reminderTime}` : 'Reminder')
-  for (const decided of placed.filter((o) => placedOn(o) === date)) lines.push(`Order ${decided.number} placed`)
+  for (const decided of placed.filter((o) => placedOn(o) === date)) {
+    lines.push(`Order ${decided.number} ${decided.in_person ? 'shopped in person' : 'placed'}`)
+  }
   if (lines.length === 0) lines.push(placed.length > 0 || next.draft ? 'No meals covered' : 'Nothing planned yet')
   return { order, lines }
 }

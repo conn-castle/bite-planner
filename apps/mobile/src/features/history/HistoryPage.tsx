@@ -113,7 +113,7 @@ function ByOrder({ shown, onOpenOrder, onOpenMeal }: ByOrderProps) {
           number={order.number}
           overline={`Order ${order.number} · ${formatDate(order.delivery_date, 'monthDay')}`}
           title={coverage(order)}
-          end={<Pill tone="success">Order placed</Pill>}
+          end={<Pill tone="success">{order.in_person ? 'Shopped in person' : 'Order placed'}</Pill>}
           onOpen={() => onOpenOrder(order)}
         >
           {meals.map((meal) => (

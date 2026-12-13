@@ -721,6 +721,7 @@ def test_opening_the_flow_creates_the_households_draft_once(client: TestClient) 
         "lock": draft["lock"],
         "shopping_list": None,
         "quote": None,
+        "in_person": False,
         "book_state": None,
         "book_on": None,
         "booking": None,
@@ -1959,6 +1960,7 @@ def test_placed_orders_are_listed_from_the_day_they_cover(
         ],
         "shopping_list": second["shopping_list"]["items"],
         # Delivery is within four days: it's booking.
+        "in_person": False,
         "book_state": "booking",
         "book_on": (start + timedelta(days=3 - 4)).isoformat(),
         "booking": None,
@@ -4214,3 +4216,107 @@ def test_worker_merges_identity_and_adapted_recipes_and_api_keeps_actual_base_yi
     assert new_out.prepared.servings == 5
     assert not legacy_out.prepared.legacy_scaled  # identity is new, even on an older base yield
     assert legacy_out.prepared.build_id == new_out.prepared.build_id == claimed.id
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_finish_in_person_with_or_without_missing_item(
+    client: TestClient, grocer: list[UUID], found: bool
+) -> None:
+    order_id, _ = shopped_draft(client, missing=frozenset({"cotija"}))
+    path = f"/v1/grocery-orders/{order_id}"
+    order = get_order(client, order_id)
+    shop_id = order["shopping_list"]["shop"]["id"]
+    tortillas = item_named(order, "tortillas")["id"]
+    cotija = item_named(order, "cotija")["id"]
+    mode = {"shop_id": shop_id, "in_person": True}
+    ok(client.put(f"{path}/list/in-person", headers=as_user(MOM), json=mode))
+    detail(change_item(client, order_id, tortillas, {"checked": True}, DAD), 423)
+    detail(change_item(client, order_id, item_named(order, "salt")["id"], {"checked": True}), 404)
+    ok(change_item(client, order_id, tortillas, {"checked": True}))
+    ok(change_item(client, order_id, cotija, {"checked": True}))
+    if not found:
+        ok(change_item(client, order_id, cotija, {"checked": False}))
+    close_flow(client, order_id)
+    resumed = open_draft(client, DAD)
+    assert resumed["in_person"] and resumed["reached_step"] == "list"
+    assert item_named(resumed, "tortillas")["checked"]
+    assert item_named(resumed, "cotija")["checked"] is found
+    assert next_order(client)["draft"]["id"] == order_id
+
+    day = booking.store_now().date()
+    target = (day + timedelta(days=4)).isoformat()
+    body = {
+        "shop_id": shop_id,
+        "day": day.isoformat(),
+        "next_delivery_date": target,
+        "checks": {tortillas: True, cotija: found},
+    }
+    finish = f"{path}/finish-shopping"
+    detail(client.post(finish, headers=as_user(MOM), json=body), 423)
+    for stale in (
+        {"shop_id": str(uuid4())},
+        {"checks": {tortillas: False, cotija: found}},
+        {"next_delivery_date": day.isoformat()},
+        {"day": target},
+    ):
+        detail(client.post(finish, headers=as_user(DAD), json=body | stale), 409)
+    completed = ok(client.post(finish, headers=as_user(DAD), json=body))
+    assert ok(client.post(finish, headers=as_user(DAD), json=body)) == completed
+    assert completed["status"] == "placed" and completed["lock"] is None
+    assert completed["in_person"] and completed["delivery_by"] is None
+    assert completed["delivery_date"] == day.isoformat()
+    assert completed["booking"] is None and completed["quote"] is None
+    assert not any(job["kind"] in ("quote", "book") for job in completed["jobs"])
+    with Session(get_engine()) as scheduler:
+        assert booking.start_due(scheduler, booking.store_now()) == []
+    assert grocer == []
+    assert next_order(client)["draft"] is None and next_order(client)["target_date"] == target
+    [saved] = placed_orders(client, day)
+    assert saved["in_person"] and saved["placed_by"]["user_id"] == str(DAD)
+    assert saved["shopping_list"] == resumed["shopping_list"]["items"]
+    assert saved["meals"][0]["id"] == picked(order)[0]
+    detail(change_item(client, order_id, tortillas, {"checked": False}, DAD), 409)
+
+
+def test_checklist_prevents_checkout_until_return_to_products(client: TestClient) -> None:
+    order_id, _ = shopped_draft(client)
+    order = get_order(client, order_id)
+    path = f"/v1/grocery-orders/{order_id}/list/in-person"
+    mode = {"shop_id": order["shopping_list"]["shop"]["id"], "in_person": True}
+    tortillas = item_named(order, "tortillas")["id"]
+    detail(change_item(client, order_id, tortillas, {"checked": True}), 409)
+    ok(client.put(path, headers=as_user(MOM), json=mode))
+    ok(change_item(client, order_id, tortillas, {"checked": True}))
+    detail(request_quote(client, order_id), 409)
+    detail(place(client, order_id), 409)
+    ok(client.put(path, headers=as_user(MOM), json=mode | {"in_person": False}))
+    detail(change_item(client, order_id, tortillas, {"count": 3, "checked": True}), 422)
+    updated = ok(change_item(client, order_id, tortillas, {"count": 3}))
+    assert not item_named(updated, "tortillas")["checked"]
+    assert not ok(place(client, order_id))["in_person"]
+
+
+def test_replacing_products_resets_checks(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(delivery, "validate_address", lambda address: address)
+    order_id, build = shopped_draft(client)
+    order = get_order(client, order_id)
+    mode = {"shop_id": order["shopping_list"]["shop"]["id"], "in_person": True}
+    path = f"/v1/grocery-orders/{order_id}/list/in-person"
+    tortillas = item_named(order, "tortillas")["id"]
+    ok(client.put(path, headers=as_user(MOM), json=mode))
+    ok(change_item(client, order_id, tortillas, {"checked": True}))
+    ok(client.put(path, headers=as_user(MOM), json=mode | {"in_person": False}))
+    swapped = ok(change_item(client, order_id, tortillas, {"alternative": "3371870"}))
+    assert not item_named(swapped, "tortillas")["checked"]
+    ok(client.put(path, headers=as_user(MOM), json=mode))
+    ok(change_item(client, order_id, tortillas, {"checked": True}))
+    ok(patch_household(client, {"delivery_address": OTHER_ADDRESS.model_dump()}))
+    started = ok(shop_again(client, order_id), 201)
+    assert not get_order(client, order_id)["in_person"]
+    with Session(get_engine()) as worker_session:
+        fail_job(worker_session, UUID(started["id"]), "retry")
+    shop_list(build)
+    assert not item_named(get_order(client, order_id), "tortillas")["checked"]
+    detail(client.put(path, headers=as_user(MOM), json=mode), 409)

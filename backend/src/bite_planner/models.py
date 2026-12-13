@@ -427,6 +427,8 @@ class GroceryOrder(TimestampMixin, SQLModel, table=True):
         default=GroceryOrderStatus.DRAFT,
         sa_type=Enum(GroceryOrderStatus, name="grocery_order_status", values_callable=_values),
     )
+    # Resume the in-store checklist on a draft; identify how a placed order was fulfilled.
+    in_person: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     delivery_date: date | None = None
     # The latest time it should arrive by on the delivery date, in the store's
     # time zone ("by 6:00 PM"); null until the member chooses one (the household's
@@ -574,6 +576,7 @@ class ShoppingListItem(TimestampMixin, SQLModel, table=True):
     on_hand: bool = False
     # The member took it off the list (or chose not to buy its product).
     removed: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    checked: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     # What to buy for it at the store (a shop job's choices, then the member's
     # changes): the product and how many; null before the list is shopped, for
     # staples, and for an item the store doesn't have until the member picks one
