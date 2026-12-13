@@ -164,3 +164,36 @@ it('offers Finish with an unmatched ingredient and lists exactly what will be sk
   expect(finish).toContain('Next order date')
   expect(finish).toContain('>Confirm</button>')
 })
+
+it.each([
+  { meal_ids: [], opens: null, label: null },
+  { meal_ids: ['tacos'], opens: 'yellow onions: open Tacos', label: 'Tacos' },
+  { meal_ids: ['tacos', 'curry'], opens: 'yellow onions: choose from 2 recipes', label: '2 recipes' },
+])('opens the recipes of a trip item used by $meal_ids.length recipes from the item, checking it off with its circle', ({ meal_ids, opens, label }) => {
+  const curry = { ...batch.meals[0], id: 'curry', name: 'Curry' }
+  const trip = order({
+    in_person: true,
+    jobs: [{ ...batch, meals: [...batch.meals, curry] }],
+    picks: [{ meal_id: 'tacos', servings: 4 }, { meal_id: 'curry', servings: 2 }],
+    shopping_list: { ...list(true), items: [{ ...onions, meal_ids }] },
+  })
+  const shopping = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <OrderSession value="phone">
+        <ListStep order={trip} onBack={vi.fn()} onClose={vi.fn()} onShowProducts={vi.fn()} onOpenProduct={vi.fn()} onOpenMeal={vi.fn()} onNext={vi.fn()} />
+      </OrderSession>
+    </QueryClientProvider>,
+  )
+  const checkbox = shopping.match(/<button[^>]*role="checkbox"[^>]*>/g) ?? []
+  expect(checkbox).toHaveLength(1)
+  if (opens) {
+    // The circle alone is the checkbox; the item itself opens the recipe.
+    expect(checkbox[0]).toContain('aria-label="yellow onions"')
+    expect(shopping).toContain(`aria-label="${opens}"`)
+    expect(shopping).toContain(`>${label}</span>`)
+  } else {
+    // The whole row stays the checkbox.
+    expect(checkbox[0]).not.toContain('aria-label')
+    expect(shopping).not.toContain('yellow onions:')
+  }
+})

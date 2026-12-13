@@ -1,8 +1,10 @@
-import type { CSSProperties } from 'react'
+import { type CSSProperties, useState } from 'react'
 import type { Aisle, Product, ShoppingItem } from '../lib/api/types'
 import { formatMoney, isUndecided, isWeighed, productCost, productSize } from '../lib/products'
+import { Button } from './Button'
 import { CornerToggle } from './CornerToggle'
 import { Icon } from './Icon'
+import { InfoDialog } from './InfoDialog'
 import { Stepper } from './Stepper'
 import styles from './ShoppingList.module.css'
 
@@ -292,13 +294,22 @@ function ProductTile({ item, store, onOpen, edit }: ProductTileProps) {
   )
 }
 
-/** The same aisle rows on a shopping trip and in its read-only record. */
-export function StoreChecklist({ items, amount, onCheck, disabled }: {
+/**
+ * The same aisle rows on a shopping trip and in its read-only record. With
+ * recipes, tapping an item used by one recipe opens it, and an item several
+ * recipes use opens a choice of them; its circle checks it off. An item no
+ * recipe uses checks off from anywhere on its row.
+ */
+export function StoreChecklist({ items, amount, onCheck, disabled, recipes }: {
   disabled?: boolean
   items: ShoppingItem[]
   amount: (item: ShoppingItem) => string
   onCheck?: (item: ShoppingItem) => void
+  recipes?: { names: ReadonlyMap<string, string>; onOpen: (mealId: string) => void }
 }) {
+  const [pickingId, setPickingId] = useState<string | null>(null)
+  const picking = items.find((item) => item.id === pickingId)
+  const recipesFor = (item: ShoppingItem) => item.meal_ids.filter((id) => recipes?.names.has(id))
   return (
     <>
       {AISLES.map(({ aisle, name, color }) => {
@@ -316,9 +327,11 @@ export function StoreChecklist({ items, amount, onCheck, disabled }: {
               const cost = product && productCost(product)
               const detail = [need && `Need ${need}`, cost && `${cost}${product && isWeighed(product) ? ' est.' : ''}`]
                 .filter(Boolean).join(' · ')
-              const row = (
+              const meals = recipesFor(item)
+              const only = meals.length === 1 ? recipes?.names.get(meals[0]) : undefined
+              const circle = onCheck && <span className={styles.circle}>{item.checked && <Icon name="check" />}</span>
+              const body = (
                 <>
-                  {onCheck && <span className={styles.circle}>{item.checked && <Icon name="check" />}</span>}
                   {product ? <ProductPicture product={product} size="small" /> :
                     <span className={styles.placeholder}><Icon name="ingredients" /></span>}
                   <span className={styles.name}>
@@ -329,6 +342,7 @@ export function StoreChecklist({ items, amount, onCheck, disabled }: {
                         {detail && <small>{detail}</small>}
                       </>
                     ) : <small>{onCheck ? 'No match · Look in store' : [need, 'No match'].filter(Boolean).join(' · ')}</small>}
+                    {meals.length > 0 && <span className={styles.recipe}>{only ?? `${meals.length} recipes`}</span>}
                   </span>
                   <span className={styles.qty}>
                     {onCheck ? (product ? `× ${product.count}` : need) : item.checked ? 'Checked' : 'Skipped'}
@@ -336,14 +350,41 @@ export function StoreChecklist({ items, amount, onCheck, disabled }: {
                 </>
               )
               const className = `${styles.row} ${styles.checkRow} ${item.checked ? styles.checked : ''}`
+              if (recipes && meals.length) {
+                return (
+                  <div key={item.id} className={className}>
+                    {onCheck && (
+                      <button type="button" className={`${styles.check} bp-hit`} role="checkbox" aria-label={item.name}
+                        aria-checked={!!item.checked} disabled={disabled} onClick={() => onCheck(item)}>{circle}</button>
+                    )}
+                    <button type="button" className={styles.open}
+                      aria-label={only ? `${item.name}: open ${only}` : `${item.name}: choose from ${meals.length} recipes`}
+                      onClick={() => (only ? recipes.onOpen(meals[0]) : setPickingId(item.id))}>
+                      {body}
+                    </button>
+                  </div>
+                )
+              }
               return onCheck ? (
                 <button type="button" key={item.id} className={className} role="checkbox"
-                  aria-checked={!!item.checked} disabled={disabled} onClick={() => onCheck(item)}>{row}</button>
-              ) : <div key={item.id} className={className}>{row}</div>
+                  aria-checked={!!item.checked} disabled={disabled} onClick={() => onCheck(item)}>{circle}{body}</button>
+              ) : <div key={item.id} className={className}>{body}</div>
             })}
           </section>
         )
       })}
+      {recipes && (
+        <InfoDialog isOpen={picking !== undefined} onClose={() => setPickingId(null)} icon="ingredients"
+          title={picking ? `Recipes with ${picking.name}` : ''}
+          footer={<Button block variant="plain" onClick={() => setPickingId(null)}>Cancel</Button>}>
+          {picking && recipesFor(picking).map((id) => (
+            <Button key={id} block variant="secondary" className={styles.choice}
+              onClick={() => { setPickingId(null); recipes.onOpen(id) }}>
+              {recipes.names.get(id)}
+            </Button>
+          ))}
+        </InfoDialog>
+      )}
     </>
   )
 }
