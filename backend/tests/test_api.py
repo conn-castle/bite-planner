@@ -395,6 +395,7 @@ SWEET = ONIONS.model_copy(
         "price_cents": 172,
         "price_per_lb_cents": 229,
         "estimated_lb": 0.75,
+        "image_url": "https://example.com/sweet-onions.jpg",
         "bought_before": False,
     }
 )
@@ -2835,7 +2836,9 @@ def test_saved_broad_results_can_be_chosen_and_undone_without_shopping_again(
 ) -> None:
     order_id, build_id = shopped_draft(client)
     broad: ProductCount = ProductCount(
-        product=ONIONS.model_copy(update={"product_id": "broader", "name": "Red onions"}),
+        product=ONIONS.model_copy(
+            update={"product_id": "broader", "name": "Red onions", "image_url": None}
+        ),
         count=3,
     )
     with Session(get_engine()) as worker_session:
@@ -2861,9 +2864,11 @@ def test_saved_broad_results_can_be_chosen_and_undone_without_shopping_again(
     swapped = item_named(
         ok(change_item(client, order_id, before["id"], {"alternative": "broader"})), "tortillas"
     )
-    assert (swapped["product"]["product_id"], swapped["product"]["count"]) == ("broader", 3)
-    assert swapped["alternatives"] == before["alternatives"]
-    assert [p["product_id"] for p in swapped["more_alternatives"]] == ["17499438"]
+    assert swapped == before | {
+        "product": before["more_alternatives"][0],
+        "more_alternatives": [before["product"]],
+    }
+    assert item_named(get_order(client, order_id), "tortillas") == swapped
     restored = item_named(
         ok(change_item(client, order_id, before["id"], {"alternative": "17499438"})), "tortillas"
     )
@@ -2917,14 +2922,17 @@ def test_switching_to_an_alternative_keeps_the_product_it_had_as_one(client: Tes
     order = ok(change_item(client, order_id, tortillas["id"], {"alternative": "3371870"}))
 
     switched = item_named(order, "tortillas")
-    assert (switched["product"]["name"], switched["product"]["count"]) == ("Sweet Onions", 2)
-    assert [a["name"] for a in switched["alternatives"]] == ["Wegmans Onions, Yellow"]
+    assert switched == tortillas | {
+        "product": tortillas["alternatives"][0],
+        "alternatives": [tortillas["product"]],
+    }
+    assert item_named(get_order(client, order_id), "tortillas") == switched
     # The same switch again (a retried request whose answer was lost): done already.
     again = ok(change_item(client, order_id, tortillas["id"], {"alternative": "3371870"}))
     assert item_named(again, "tortillas") == switched
     # And back.
     order = ok(change_item(client, order_id, tortillas["id"], {"alternative": "17499438"}))
-    assert item_named(order, "tortillas")["product"]["name"] == "Wegmans Onions, Yellow"
+    assert item_named(order, "tortillas") == tortillas
     problem = detail(change_item(client, order_id, tortillas["id"], {"alternative": "1"}), 409)
     assert problem == "That product isn't one of the item's alternatives."
 

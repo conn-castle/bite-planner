@@ -86,8 +86,8 @@ export function ProductPage({ orderId, itemId, view = 'product', onMoreAlternati
   }
 
   function useAlternative(alternative: string) {
-    haptics.tap()
-    setItem.mutate({ kind: 'item', orderId, itemId, session, alternative }, { onSuccess: onDone })
+    change({ alternative })
+    onDone()
   }
 
   if (view === 'more-alternatives') {

@@ -9,11 +9,11 @@ const YELLOW: Product = {
   price_cents: 229,
   price_per_lb_cents: null,
   estimated_lb: null,
-  image_url: null,
+  image_url: 'https://example.test/yellow.jpg',
   bought_before: true,
   count: 1,
 }
-const SWEET: Product = { ...YELLOW, product_id: 'sweet', name: 'Sweet Onions', count: 2 }
+const SWEET: Product = { ...YELLOW, product_id: 'sweet', name: 'Sweet Onions', image_url: 'https://example.test/sweet.jpg', count: 2 }
 
 const order: GroceryOrder = {
   book_state: null,
@@ -185,12 +185,12 @@ describe('changes to the shopping list', () => {
       { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'sweet' },
       { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', count: 3 },
     ]).shopping_list?.items ?? []
-    expect([onions.product?.product_id, onions.product?.count]).toEqual(['sweet', 3])
+    expect(onions.product).toEqual({ ...SWEET, count: 3 })
     expect(onions.alternatives.map((product) => product.product_id)).toEqual(['yellow'])
   })
 
   it('shows a saved broad choice immediately, preserves curated options, and lets the old choice return', () => {
-    const red: Product = { ...SWEET, product_id: 'red', name: 'Red onions', count: 3 }
+    const red: Product = { ...SWEET, product_id: 'red', name: 'Red onions', image_url: null, count: 3 }
     const withMore: GroceryOrder = {
       ...listed,
       shopping_list: listed.shopping_list && {
@@ -208,6 +208,21 @@ describe('changes to the shopping list', () => {
     const restored = applyEdits(switched, [{ kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'yellow' }])
     expect(restored.shopping_list?.items[0].product).toEqual(YELLOW)
     expect(restored.shopping_list?.items[0].alternatives).toEqual([SWEET])
+  })
+
+  it('keeps the saved product details when a pending switch is already reflected in a refetch', () => {
+    const refreshed = {
+      ...listed,
+      shopping_list: listed.shopping_list && {
+        ...listed.shopping_list,
+        items: listed.shopping_list.items.map((item) => item.id === 'onions' ? {
+          ...item, product: SWEET, alternatives: [YELLOW], more_alternatives_query: 'onions',
+          more_alternatives: [{ ...SWEET, name: 'Onions', image_url: null, count: 1 }],
+        } : item),
+      },
+    }
+    const shown = applyEdits(refreshed, [{ kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'sweet' }])
+    expect(shown.shopping_list?.items[0]).toEqual(refreshed.shopping_list?.items[0])
   })
 
   it('is recognized as a change to the order', () => {
