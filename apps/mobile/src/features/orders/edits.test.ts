@@ -166,7 +166,7 @@ describe('changes to the shopping list', () => {
       address_problem: null,
       store: 'Wegmans',
       items: [
-        { id: 'onions', name: 'onions', quantity: 2, recipe_quantity: 2, unit: null, aisle: 'produce', meal_ids: [], on_hand: false, removed: false, product: YELLOW, alternatives: [SWEET], more_alternatives_query: null, more_alternatives: [], no_alternatives_reason: null, not_found: false, skippable_reason: null },
+        { id: 'onions', name: 'onions', quantity: 2, recipe_quantity: 2, unit: null, aisle: 'produce', meal_ids: [], on_hand: false, removed: false, product: YELLOW, alternatives: [SWEET], more_alternatives_query: 'onions', more_alternatives: [{ ...SWEET, name: 'Onions', image_url: null, count: 1 }], no_alternatives_reason: null, not_found: false, skippable_reason: null },
         { id: 'beef', name: 'ground beef', quantity: 1, recipe_quantity: 1, unit: 'lb', aisle: 'meat_seafood', meal_ids: [], on_hand: false, removed: false, product: null, alternatives: [], more_alternatives_query: null, more_alternatives: [], no_alternatives_reason: null, not_found: false, skippable_reason: null },
       ],
     },
@@ -181,16 +181,19 @@ describe('changes to the shopping list', () => {
   })
 
   it('shows a product switched to an alternative, the old one now an alternative, and a new count', () => {
+    const useSweet = { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'sweet' } as const
     const [onions] = applyEdits(listed, [
-      { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'sweet' },
+      useSweet,
       { kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', count: 3 },
     ]).shopping_list?.items ?? []
     expect(onions.product).toEqual({ ...SWEET, count: 3 })
     expect(onions.alternatives.map((product) => product.product_id)).toEqual(['yellow'])
+    const saved = applyEdits(listed, [useSweet])
+    expect(applyEdits(saved, [useSweet])).toEqual(saved)
   })
 
   it('shows a saved broad choice immediately, preserves curated options, and lets the old choice return', () => {
-    const red: Product = { ...SWEET, product_id: 'red', name: 'Red onions', image_url: null, count: 3 }
+    const red: Product = { ...SWEET, product_id: 'red', name: 'Red onions', count: 3 }
     const withMore: GroceryOrder = {
       ...listed,
       shopping_list: listed.shopping_list && {
@@ -208,21 +211,6 @@ describe('changes to the shopping list', () => {
     const restored = applyEdits(switched, [{ kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'yellow' }])
     expect(restored.shopping_list?.items[0].product).toEqual(YELLOW)
     expect(restored.shopping_list?.items[0].alternatives).toEqual([SWEET])
-  })
-
-  it('keeps the saved product details when a pending switch is already reflected in a refetch', () => {
-    const refreshed = {
-      ...listed,
-      shopping_list: listed.shopping_list && {
-        ...listed.shopping_list,
-        items: listed.shopping_list.items.map((item) => item.id === 'onions' ? {
-          ...item, product: SWEET, alternatives: [YELLOW], more_alternatives_query: 'onions',
-          more_alternatives: [{ ...SWEET, name: 'Onions', image_url: null, count: 1 }],
-        } : item),
-      },
-    }
-    const shown = applyEdits(refreshed, [{ kind: 'item', session: 'phone', orderId: 'order-2', itemId: 'onions', alternative: 'sweet' }])
-    expect(shown.shopping_list?.items[0]).toEqual(refreshed.shopping_list?.items[0])
   })
 
   it('is recognized as a change to the order', () => {

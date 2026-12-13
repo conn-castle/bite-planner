@@ -181,7 +181,6 @@ export function ProductPage({ orderId, itemId, view = 'product', onMoreAlternati
             onMoreAlternatives()
           },
         }}
-        // Back to the list once it's saved; a refusal stays here, said above.
         onUse={useAlternative}
       />
     </NavPage>
