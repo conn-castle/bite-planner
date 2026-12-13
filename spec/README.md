@@ -75,7 +75,7 @@ The shopping list shopped at Instacart (not represented in the original mockup),
 
 In-person shopping at Wegmans
 
-- The product list footer offers Shop in person and Delivery. Only Delivery requires resolving missing products. The in-person list groups tappable rows by aisle with photos, package counts, recipe amounts, price estimates and progress. Under a row, an item used by one recipe shows that recipe's name, which opens it; an item used by several shows how many, which opens a choice of them. Tapping the row still checks it, and opening a recipe leaves its check unchanged. Back returns to product choices. Close keeps progress for Resume shopping on Home.
+- The product list footer offers Shop in person and Delivery. Only Delivery requires resolving missing products. The in-person list groups tappable rows by aisle with photos, package counts, recipe amounts, price estimates and progress. An item used by one recipe shows that recipe's name, and tapping the item opens it; an item used by several shows how many, and tapping it opens a choice of them. Such an item checks off with its circle, and opening a recipe leaves its check unchanged. An item no recipe uses checks off anywhere on its row. Back returns to product choices. Close keeps progress for Resume shopping on Home.
 - Finish opens a confirmation showing any unchecked items that will be skipped. The next order defaults to one day per meal from today and can be changed. Confirm marks the meals on hand today. Home, order details and History identify the trip as Shopped in person. The saved list distinguishes checked and skipped items.
 
 Delivery, booking, and tip (stage 3, updated 2026-10-18 by owner agreement; replaces the previous tomorrow minimum and later-arrival fallback):

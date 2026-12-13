@@ -294,7 +294,7 @@ function ListReview({ order, onOpenMeal, onOpenProduct, onBack, onShowProducts, 
         onBack={mode.isPending || !online ? undefined : () => switchMode(false)}
         onClose={onClose}
         title={`${store} checklist`}
-        lede="Tap an item to check it off. Tap again to undo."
+        lede="Tap a circle to check an item off, and again to undo. Tap an item's name to see its recipe."
         notice={notice}
         bodyClassName={styles.trip}
         footer={

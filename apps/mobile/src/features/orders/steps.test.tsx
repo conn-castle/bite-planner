@@ -166,10 +166,10 @@ it('offers Finish with an unmatched ingredient and lists exactly what will be sk
 })
 
 it.each([
-  { meal_ids: [], recipe: null },
-  { meal_ids: ['tacos'], recipe: 'aria-label="yellow onions: open Tacos"><span>Tacos</span>' },
-  { meal_ids: ['tacos', 'curry'], recipe: 'aria-label="yellow onions: choose from 2 recipes"><span>2 recipes</span>' },
-])('shows the recipe of a trip item used by $meal_ids.length recipes under its checkbox row', ({ meal_ids, recipe }) => {
+  { meal_ids: [], opens: null, label: null },
+  { meal_ids: ['tacos'], opens: 'yellow onions: open Tacos', label: 'Tacos' },
+  { meal_ids: ['tacos', 'curry'], opens: 'yellow onions: choose from 2 recipes', label: '2 recipes' },
+])('opens the recipes of a trip item used by $meal_ids.length recipes from the item, checking it off with its circle', ({ meal_ids, opens, label }) => {
   const curry = { ...batch.meals[0], id: 'curry', name: 'Curry' }
   const trip = order({
     in_person: true,
@@ -184,7 +184,16 @@ it.each([
       </OrderSession>
     </QueryClientProvider>,
   )
-  expect(shopping).toContain('role="checkbox"')
-  if (recipe) expect(shopping).toContain(recipe)
-  else expect(shopping).not.toContain('yellow onions:')
+  const checkbox = shopping.match(/<button[^>]*role="checkbox"[^>]*>/g) ?? []
+  expect(checkbox).toHaveLength(1)
+  if (opens) {
+    // The circle alone is the checkbox; the item itself opens the recipe.
+    expect(checkbox[0]).toContain('aria-label="yellow onions"')
+    expect(shopping).toContain(`aria-label="${opens}"`)
+    expect(shopping).toContain(`>${label}</span>`)
+  } else {
+    // The whole row stays the checkbox.
+    expect(checkbox[0]).not.toContain('aria-label')
+    expect(shopping).not.toContain('yellow onions:')
+  }
 })
