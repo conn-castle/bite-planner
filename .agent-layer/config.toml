@@ -40,8 +40,8 @@ enabled = false
 
 [agents.codex]
 enabled = true
-model = "gpt-6.2-sol"
-reasoning_effort = "high"
+model = "gpt-6.3-astra"
+reasoning_effort = "medium"
 local_config_dir = true
 statusline = true
 
@@ -97,12 +97,6 @@ mcp_tool_timeout_minutes = 40
 
 [notifications]
 chime = true
-
-[[instructions.imports]]
-repository = "https://github.com/nicholasjconn/skills.git"
-selectors = ["instructions/rules.md"]
-order = 0
-
 [[instructions.local]]
 selectors = ["conventions.md"]
 order = 40
@@ -110,14 +104,12 @@ order = 40
 [[skills.imports]]
 repository = "https://github.com/nicholasjconn/skills.git"
 selectors = [
-  "skills/tools/tavily-web",
-  "skills/tools/playwright",
-  "skills/tools/find-docs",
-  "skills/development/implement",
-  "skills/development/ship-pr",
-  "skills/development/auto-skill-loop",
-  "skills/development/audit-documentation",
-  "skills/development/audit-memory",
-  "skills/development/audit-tests",
-  "skills/development/interface-audit",
+  'skills/tools/find-docs',
+  'skills/development/implement',
+  'skills/development/ship-pr',
+  'skills/development/auto-skill-loop',
+  'skills/development/audit-documentation',
+  'skills/development/audit-memory',
+  'skills/development/audit-tests',
+  'skills/development/interface-audit',
 ]
