@@ -428,9 +428,22 @@ def test_settling_scopes_to_dialogs_skips_find_and_double_settle_and_caps_wall_c
 
 @pytest.mark.parametrize(
     "scenario",
-    ["async_and_radio", "empty_last_day", "no_windows", "disappearing_day"],
+    [
+        "async_and_radio",
+        "empty_last_day",
+        "no_windows",
+        "disappearing_day",
+        "delayed_panel_swap",
+        "unresolved_panel",
+        "dynamic_tab_changes",
+    ],
 )
-def test_record_schedule_reads_live_dom_variants_in_one_call(job_dir: Path, scenario: str) -> None:
+def test_record_schedule_reads_live_dom_variants_in_one_call(
+    job_dir: Path, scenario: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if scenario == "unresolved_panel":
+        monkeypatch.setattr(checkout, "SETTLE_MAX_MS", 150)
+
     async def steps(opened: Browser) -> str:
         page = await to_checkout(opened)
         page = await opened.click(ref(page, 'button "Schedule'))
@@ -500,8 +513,92 @@ def test_record_schedule_reads_live_dom_variants_in_one_call(job_dir: Path, scen
                     window.days()
                 }"""
             )
+        elif scenario in ("delayed_panel_swap", "unresolved_panel"):
+            never_swap = scenario == "unresolved_panel"
+            await opened.page.evaluate(
+                """neverSwap => {
+                    const slots = [
+                        '7am–9am', '8am–10am', '10am–Noon', 'Noon–2pm', '2pm–4pm', '4pm–6pm'
+                    ]
+                    const dlg = document.getElementById('windows')
+                    document.getElementById('times').remove()
+                    const panels = slots.map((slot, i) =>
+                        `<div role="tabpanel" id="panel-${i}" aria-labelledby="tab-${i}"`
+                        + `${i === 1 ? '' : ' hidden'}>`
+                        + `<button type="button">${slot} $0</button></div>`
+                    ).join('')
+                    dlg.insertAdjacentHTML('beforeend', panels)
+                    let shown = 1
+                    const renderTabs = () => {
+                        document.getElementById('days').innerHTML = [0, 1, 2, 3, 4, 5].map(i =>
+                            `<button type="button" role="tab" id="tab-${i}"`
+                            + ` aria-controls="panel-${i}" aria-selected="${i === day}"`
+                            + `${i === 0 ? ' disabled' : ''}`
+                            + ` onclick="pickDay(${i})">${dayName(i)} $0</button>`
+                        ).join('')
+                    }
+                    window.pickDay = offset => {
+                        day = offset
+                        renderTabs()
+                        if (neverSwap) return
+                        setTimeout(() => {
+                            document.getElementById(`panel-${shown}`).hidden = true
+                            shown = offset
+                            document.getElementById(`panel-${shown}`).hidden = false
+                        }, 130)
+                    }
+                    renderTabs()
+                }""",
+                never_swap,
+            )
+        elif scenario == "dynamic_tab_changes":
+            await opened.page.evaluate(
+                """() => {
+                    const disabled = new Set([0, 1])
+                    const removed = new Set()
+                    const slots = {
+                        1: ['8am–10am'],
+                        2: ['10am–Noon'],
+                        3: ['Noon–2pm'],
+                        4: ['2pm–4pm'],
+                        5: [],
+                    }
+                    day = 2
+                    let sawDay5 = false
+                    const render = () => {
+                        document.getElementById('days').innerHTML = [0, 1, 2, 3, 4, 5]
+                            .filter(i => !removed.has(i))
+                            .map(i =>
+                                `<button type="button" role="tab" aria-selected="${i === day}"`
+                                + `${disabled.has(i) ? ' disabled' : ''}`
+                                + ` onclick="pickDay(${i})">${dayName(i)} $0</button>`
+                            ).join('')
+                        const list = slots[day] || []
+                        document.getElementById('times').innerHTML = list.length
+                            ? list.map(w => `<button type="button">${w} $0</button>`).join('')
+                            : '<p>Full</p>'
+                    }
+                    window.pickDay = offset => {
+                        day = offset
+                        if (offset === 3) {
+                            disabled.add(2)
+                            disabled.delete(1)
+                        }
+                        if (offset === 5) sawDay5 = true
+                        else if (sawDay5) removed.add(4)
+                        render()
+                    }
+                    render()
+                }"""
+            )
         page = await opened.snapshot()
         return await checkout.record_schedule(job_dir, opened, ref(page, 'tab "'))
+
+    if scenario == "unresolved_panel":
+        with pytest.raises(CheckoutRefused, match="did not finish loading"):
+            in_browser(job_dir, steps)
+        assert load_state(job_dir).availability is None
+        return
 
     reply = in_browser(job_dir, steps)
     state = load_state(job_dir)
@@ -518,6 +615,16 @@ def test_record_schedule_reads_live_dom_variants_in_one_call(job_dir: Path, scen
         assert len(state.availability.days) == 6
         assert all(d.windows == [] for d in state.availability.days)
         assert "No available delivery windows" in reply
+    elif scenario == "delayed_panel_swap":
+        assert [
+            [f"{w.start.hour}-{w.end.hour}" for w in d.windows] for d in state.availability.days
+        ] == [[], ["8-10"], ["10-12"], ["12-14"], ["14-16"], ["16-18"]]
+    elif scenario == "dynamic_tab_changes":
+        # Day 1 enabled mid-scan (8-10), Day 2 disabled mid-scan ([]), Day 4 removed on fallback.
+        assert [
+            [f"{w.start.hour}-{w.end.hour}" for w in d.windows] for d in state.availability.days
+        ] == [[], ["8-10"], [], ["12-14"], []]
+        assert 'button "8am–10am $0"' in reply
     else:
         assert len(state.availability.days) == 5
 

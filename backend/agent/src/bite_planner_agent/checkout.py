@@ -138,9 +138,10 @@ _RELOCATE_TABLIST_JS = """dialog => {
 }"""
 
 _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
+    if (!list.isConnected) return { status: 'not_selected' }
     const tabs = [...list.querySelectorAll('[role=tab]')]
     const tab = tabs[selectedIndex]
-    if (!tab) return null
+    if (!tab) return { status: 'not_selected' }
     const isVisible = el => {
         if (!el || !el.isConnected) return false
         if (el.closest('[aria-hidden="true"]')) return false
@@ -180,6 +181,9 @@ _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
         }
         return false
     }
+    if (isDisabled(tab) || tab.getAttribute('aria-selected') !== 'true') {
+        return { status: 'not_selected' }
+    }
     const textsOf = el => {
         const text = (el.innerText ?? '').trim()
         const ariaLabel = (el.getAttribute('aria-label') || '').trim()
@@ -208,22 +212,36 @@ _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
         if (labels && labels !== labelledBy) out.push(labels)
         return out
     }
+    const idsOf = (el, attr) => (el.getAttribute(attr) || '').split(/\\s+/).filter(Boolean)
+    const otherTabs = tabs.filter(t => t !== tab)
+    const otherTabIds = new Set(otherTabs.map(t => t.id).filter(Boolean))
+    const otherControlledIds = new Set(otherTabs.flatMap(t => idsOf(t, 'aria-controls')))
+    const ownedByOther = el => idsOf(el, 'aria-labelledby').some(id => otherTabIds.has(id))
     const dialog = list.closest('[role=dialog], [role=alertdialog]')
     const scope = dialog || list.parentElement
     let roots = []
-    const controls = (tab.getAttribute('aria-controls') || '').split(/\\s+/).filter(Boolean)
+    const controls = idsOf(tab, 'aria-controls')
     if (controls.length) {
-        roots = controls.map(id => document.getElementById(id)).filter(isVisible)
-    }
-    if (!roots.length && scope) {
-        const panels = [...scope.querySelectorAll('[role=tabpanel]')].filter(isVisible)
-        if (panels.length) {
-            const matched = tab.id
-                ? panels.filter(p =>
-                    (p.getAttribute('aria-labelledby') || '').split(/\\s+/).includes(tab.id)
-                )
+        roots = controls
+            .map(id => document.getElementById(id))
+            .filter(el => isVisible(el) && !ownedByOther(el))
+        if (!roots.length) return { status: 'pending' }
+    } else if (scope) {
+        const allPanels = [...scope.querySelectorAll('[role=tabpanel]')]
+        if (allPanels.length) {
+            const myPanels = tab.id
+                ? allPanels.filter(p => idsOf(p, 'aria-labelledby').includes(tab.id))
                 : []
-            roots = matched.length ? matched : panels
+            if (myPanels.length) {
+                roots = myPanels.filter(isVisible)
+                if (!roots.length) return { status: 'pending' }
+            } else {
+                const unownedVisible = allPanels.filter(
+                    p => isVisible(p) && !(p.id && otherControlledIds.has(p.id)) && !ownedByOther(p)
+                )
+                if (!unownedVisible.length) return { status: 'pending' }
+                roots = unownedVisible
+            }
         }
     }
     if (!roots.length && scope) {
@@ -235,7 +253,7 @@ _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
     if (!roots.length && dialog) {
         roots = [dialog]
     }
-    if (!roots.length) return []
+    if (!roots.length) return { status: 'ready', candidates: [] }
     const selector = 'button, [role="button"], input[type="radio"], [role="radio"], [role="option"]'
     const seen = new Set()
     const candidates = []
@@ -249,7 +267,7 @@ _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
             if (texts.length) candidates.push(texts)
         }
     }
-    return candidates
+    return { status: 'ready', candidates }
 }"""
 
 
@@ -533,11 +551,12 @@ class Browser:
         the refs anew, and the ones the agent has would stop working."""
         return self._format_snapshot(await self._settled_tree(ref), ref)
 
-    async def _settled_tree(self, ref: str | None = None) -> str:
+    async def _settled_tree(self, ref: str | None = None, *, max_ms: float | None = None) -> str:
         """The page's tree once what will be shown has stopped changing (or as it
         is after the longest wait): a page still loading shows little."""
         check = self.job.settle_check_ms
-        deadline = monotonic() + SETTLE_MAX_MS / 1000
+        limit_ms = SETTLE_MAX_MS if max_ms is None else max_ms
+        deadline = monotonic() + limit_ms / 1000
         tree = await self.page.aria_snapshot(mode="ai")
         previous = _settle_key(self.page.url, tree, ref)
         while True:
@@ -952,18 +971,21 @@ async def _read_schedule_tabs(
     return tablist, tabs
 
 
-async def _read_panel_windows(
+async def _extract_selected_panel(
     tablist: ElementHandle, selected_index: int, day_shown: date, now: datetime
-) -> list[Window]:
-    raw: list[list[str]] | None = await tablist.evaluate(_SCHEDULE_WINDOWS_JS, selected_index)
-    if raw is None:
-        return []
+) -> tuple[str, list[Window]]:
+    """Verify the tab is selected and extract its associated panel's windows.
+    Returns ('ready', windows), ('pending', []), or ('not_selected', [])."""
+    reply: dict[str, Any] = await tablist.evaluate(_SCHEDULE_WINDOWS_JS, selected_index)
+    status = str(reply.get("status", "not_selected"))
+    if status != "ready":
+        return status, []
     found: list[Window] = []
     seen: set[Window] = set()
-    for texts in raw:
+    for texts in reply.get("candidates", []):
         window: Window | None = None
         for candidate in texts:
-            cleaned = " ".join(candidate.split())
+            cleaned = " ".join(str(candidate).split())
             if re.search(r"\bpriority\b", cleaned, re.I):
                 window = None
                 break
@@ -976,7 +998,59 @@ async def _read_panel_windows(
         if datetime.combine(day_shown, window.start, now.tzinfo) > now:
             seen.add(window)
             found.append(window)
-    return found
+    return "ready", found
+
+
+async def _wait_for_selected_day(
+    opened: Browser,
+    tablist: ElementHandle,
+    dialog_js: Any,
+    zone: ZoneInfo,
+    target_day: date,
+    *,
+    settled_tree: str | None,
+    deadline: float,
+    initial: bool = False,
+) -> tuple[ElementHandle, list[_TabInfo], datetime, str | None, list[Window] | None]:
+    """Wait until `target_day` is selected and its associated panel is visible
+    and settled, then extract its windows. Returns `(tablist, live_tabs, now,
+    tree, windows)` where `windows` is None if the day disappeared or became
+    disabled (or deselected on an initial read before clicking)."""
+    check = opened.job.settle_check_ms
+    tree = settled_tree
+    while True:
+        now = datetime.now(zone)
+        tablist, live_tabs = await _read_schedule_tabs(opened, tablist, dialog_js, now.date())
+        current = next((tab for tab in live_tabs if tab.day == target_day), None)
+        if current is None or current.disabled:
+            return tablist, live_tabs, now, tree, None
+        if current.selected:
+            status, found = await _extract_selected_panel(tablist, current.index, target_day, now)
+            if status == "ready":
+                return tablist, live_tabs, now, tree, found
+            if initial and status == "not_selected":
+                return tablist, live_tabs, now, tree, None
+        elif initial:
+            return tablist, live_tabs, now, tree, None
+        remaining_ms = (deadline - monotonic()) * 1000
+        if remaining_ms <= 0:
+            if not current.selected:
+                raise CheckoutRefused(
+                    f"Could not select delivery day {target_day:%a, %b} {target_day.day}."
+                )
+            raise CheckoutRefused(
+                f"The delivery windows for {target_day:%a, %b} {target_day.day} "
+                "did not finish loading."
+            )
+        await opened.page.wait_for_timeout(min(check, remaining_ms))
+        await opened._stay_on_site()
+        settle_budget = (deadline - monotonic()) * 1000
+        tree = (
+            await opened._settled_tree(max_ms=settle_budget)
+            if settle_budget > 0
+            else await opened.page.aria_snapshot(mode="ai")
+        )
+        await opened._stay_on_site()
 
 
 async def _click_schedule_tab(opened: Browser, tablist: ElementHandle, index: int) -> bool:
@@ -1022,83 +1096,102 @@ async def record_schedule(job_dir: Path, opened: Browser, day: str) -> str:
         await dialog_js.dispose()
         raise CheckoutRefused("That tab has no delivery tablist.")
 
-    captured: dict[date, list[Window]] = {}
-    visited: set[date] = set()
+    read_days: dict[date, list[Window]] = {}
+    tried_fallbacks: set[date] = set()
     tree: str | None = None
+
+    def reconcile(tabs: list[_TabInfo]) -> None:
+        live_enabled = {tab.day for tab in tabs if not tab.disabled}
+        for recorded_day in list(read_days):
+            if recorded_day not in live_enabled:
+                del read_days[recorded_day]
+
     try:
         tablist, live_tabs = await _read_schedule_tabs(opened, tablist, dialog_js, now.date())
-        for tab in live_tabs:
-            if tab.disabled:
-                captured[tab.day] = []
-                visited.add(tab.day)
-            elif tab.selected and tab.day not in visited:
-                captured[tab.day] = await _read_panel_windows(tablist, tab.index, tab.day, now)
-                visited.add(tab.day)
+        reconcile(live_tabs)
+        initial_selected = next(
+            (tab for tab in live_tabs if tab.selected and not tab.disabled), None
+        )
+        if initial_selected is not None:
+            tablist, live_tabs, now, tree, found = await _wait_for_selected_day(
+                opened,
+                tablist,
+                dialog_js,
+                zone,
+                initial_selected.day,
+                settled_tree=tree,
+                deadline=monotonic() + SETTLE_MAX_MS / 1000,
+                initial=True,
+            )
+            reconcile(live_tabs)
+            if found is not None:
+                read_days[initial_selected.day] = found
 
-        max_steps = len(live_tabs) + 5
+        max_steps = max(len(live_tabs), 6) + 5
         steps = 0
         while True:
-            pending = next((tab for tab in live_tabs if tab.day not in visited), None)
+            pending = next(
+                (tab for tab in live_tabs if not tab.disabled and tab.day not in read_days),
+                None,
+            )
+            is_fallback = False
+            if pending is None:
+                selected_tab = next(
+                    (tab for tab in live_tabs if tab.selected and not tab.disabled), None
+                )
+                if (
+                    opened.job.book is None
+                    and (selected_tab is None or not read_days.get(selected_tab.day))
+                    and any(read_days.values())
+                ):
+                    pending = next(
+                        (
+                            tab
+                            for tab in live_tabs
+                            if not tab.disabled
+                            and read_days.get(tab.day)
+                            and tab.day not in tried_fallbacks
+                        ),
+                        None,
+                    )
+                    if pending is not None:
+                        is_fallback = True
+                        tried_fallbacks.add(pending.day)
             if pending is None:
                 break
             steps += 1
             if steps > max_steps:
                 raise CheckoutRefused("The delivery schedule tabs kept changing; try again.")
-            if pending.disabled:
-                captured[pending.day] = []
-                visited.add(pending.day)
-                continue
 
+            click_deadline = monotonic() + SETTLE_MAX_MS / 1000
             clicked = await _click_schedule_tab(opened, tablist, pending.index)
             if not clicked:
                 now = datetime.now(zone)
                 tablist, live_tabs = await _read_schedule_tabs(
                     opened, tablist, dialog_js, now.date()
                 )
+                reconcile(live_tabs)
                 continue
             await opened._stay_on_site()
             tree = await opened._settled_tree()
             await opened._stay_on_site()
 
-            now = datetime.now(zone)
-            tablist, live_tabs = await _read_schedule_tabs(opened, tablist, dialog_js, now.date())
-            for tab in live_tabs:
-                if tab.disabled and tab.day not in visited:
-                    captured[tab.day] = []
-                    visited.add(tab.day)
-            current = next((tab for tab in live_tabs if tab.day == pending.day), None)
-            if current is None:
-                captured.pop(pending.day, None)
-                continue
-            visited.add(current.day)
-            if current.disabled:
-                captured[current.day] = []
-                continue
-            if not current.selected:
-                raise CheckoutRefused(
-                    f"Could not select delivery day {current.day:%a, %b} {current.day.day}."
-                )
-            captured[current.day] = await _read_panel_windows(
-                tablist, current.index, current.day, now
+            tablist, live_tabs, now, tree, found = await _wait_for_selected_day(
+                opened,
+                tablist,
+                dialog_js,
+                zone,
+                pending.day,
+                settled_tree=tree,
+                deadline=click_deadline,
             )
+            reconcile(live_tabs)
+            if found is not None:
+                read_days[pending.day] = found
+            elif is_fallback:
+                read_days.pop(pending.day, None)
 
         live_dates = sorted({tab.day for tab in live_tabs})
-        selected_tab = next((tab for tab in live_tabs if tab.selected and not tab.disabled), None)
-        if (
-            opened.job.book is None
-            and (selected_tab is None or not captured.get(selected_tab.day))
-            and any(captured.get(offered_day) for offered_day in live_dates)
-        ):
-            fallback_tab = next(
-                (tab for tab in live_tabs if not tab.disabled and captured.get(tab.day)),
-                None,
-            )
-            if fallback_tab is not None and await _click_schedule_tab(
-                opened, tablist, fallback_tab.index
-            ):
-                await opened._stay_on_site()
-                tree = await opened._settled_tree()
-                await opened._stay_on_site()
     finally:
         await tablist.dispose()
         await dialog_js.dispose()
@@ -1112,7 +1205,7 @@ async def record_schedule(job_dir: Path, opened: Browser, day: str) -> str:
             observed_at=previous.observed_at if previous else now.astimezone(UTC),
             time_zone=opened.job.time_zone,
             days=[
-                windows.AvailableDay(day=offered_day, windows=captured.get(offered_day, []))
+                windows.AvailableDay(day=offered_day, windows=read_days.get(offered_day, []))
                 for offered_day in live_dates
             ],
         )
