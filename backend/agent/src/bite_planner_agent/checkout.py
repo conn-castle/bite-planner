@@ -254,6 +254,19 @@ _SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
         roots = [dialog]
     }
     if (!roots.length) return { status: 'ready', candidates: [] }
+    const isBusyAttr = el => (el.getAttribute?.('aria-busy') || '').toLowerCase() === 'true'
+    const isBusy = root => {
+        let cur = root
+        while (cur) {
+            if (isBusyAttr(cur)) return true
+            if (cur === dialog) break
+            cur = cur.parentElement
+        }
+        return [...root.querySelectorAll('[aria-busy]')].some(
+            child => !list.contains(child) && isVisible(child) && isBusyAttr(child)
+        )
+    }
+    if (roots.some(isBusy)) return { status: 'pending' }
     const selector = 'button, [role="button"], input[type="radio"], [role="radio"], [role="option"]'
     const seen = new Set()
     const candidates = []

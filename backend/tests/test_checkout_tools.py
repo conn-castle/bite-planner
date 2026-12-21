@@ -434,6 +434,7 @@ def test_settling_scopes_to_dialogs_skips_find_and_double_settle_and_caps_wall_c
         "no_windows",
         "disappearing_day",
         "delayed_panel_swap",
+        "busy_shared_panel",
         "unresolved_panel",
         "dynamic_tab_changes",
     ],
@@ -551,6 +552,34 @@ def test_record_schedule_reads_live_dom_variants_in_one_call(
                 }""",
                 never_swap,
             )
+        elif scenario == "busy_shared_panel":
+            await opened.page.evaluate(
+                """() => {
+                    const slots = [
+                        '7am–9am', '8am–10am', '10am–Noon', 'Noon–2pm', '2pm–4pm', '4pm–6pm'
+                    ]
+                    const renderTabs = () => {
+                        document.getElementById('days').innerHTML = [0, 1, 2, 3, 4, 5].map(i =>
+                            `<button type="button" role="tab" aria-selected="${i === day}"`
+                            + `${i === 0 ? ' disabled' : ''}`
+                            + ` onclick="pickDay(${i})">${dayName(i)} $0</button>`
+                        ).join('')
+                    }
+                    const renderTimes = offset => {
+                        const times = document.getElementById('times')
+                        times.innerHTML = `<button type="button">${slots[offset]} $0</button>`
+                        times.removeAttribute('aria-busy')
+                    }
+                    window.pickDay = offset => {
+                        day = offset
+                        renderTabs()
+                        document.getElementById('times').setAttribute('aria-busy', 'true')
+                        setTimeout(() => renderTimes(offset), 130)
+                    }
+                    renderTabs()
+                    renderTimes(day)
+                }"""
+            )
         elif scenario == "dynamic_tab_changes":
             await opened.page.evaluate(
                 """() => {
@@ -615,7 +644,7 @@ def test_record_schedule_reads_live_dom_variants_in_one_call(
         assert len(state.availability.days) == 6
         assert all(d.windows == [] for d in state.availability.days)
         assert "No available delivery windows" in reply
-    elif scenario == "delayed_panel_swap":
+    elif scenario in ("delayed_panel_swap", "busy_shared_panel"):
         assert [
             [f"{w.start.hour}-{w.end.hour}" for w in d.windows] for d in state.availability.days
         ] == [[], ["8-10"], ["10-12"], ["12-14"], ["14-16"], ["16-18"]]
