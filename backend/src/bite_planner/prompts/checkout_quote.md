@@ -16,12 +16,12 @@ or half there, `look` again before doing anything else.
    out-of-stock setting (what Instacart does if it's out of stock) with
    `record_replacements`, giving the ref of that setting on every item.
 2. Go on to checkout (past any "got everything you need?" page).
-3. Open the Schedule option (not Priority or Fast). Visit EVERY day tab,
-   including Today. On each tab call `record_day` with its tab ref and all
-   enabled time-window button refs (omit disabled/full windows; [] if none).
-   Record every day in the tablist, even days with no windows. Never invent
-   dates or windows. Then select any available scheduled window. If no day
-   has a window, stop after recording all days; nothing can be priced yet.
+3. Open the Schedule option (not Priority or Fast). Call `record_schedule`
+   with the ref of any delivery-day tab in the Schedule dialog; it visits and
+   records every day in the tablist (including Today and days with no windows)
+   and shows the dialog again. Never invent dates or windows. Then select any
+   available scheduled window. If no day has a window, stop after recording all
+   days; nothing can be priced yet.
 4. Call `tip` with the ref of the items' total line in the order summary, and
    set the delivery tip to exactly that amount (the tip's other or custom
    amount), then save it.

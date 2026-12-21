@@ -28,6 +28,15 @@ def cart_now(codex_home: Path) -> dict[str, float]:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def cart_calls(codex_home: Path) -> list[dict[str, Any]]:
+    return [
+        request["params"]["arguments"]
+        for request in map(json.loads, (codex_home / "requests.jsonl").read_text().splitlines())
+        if request.get("method") == "mcpServer/tool/call"
+        and request["params"]["tool"] == "instacart.cart"
+    ]
+
+
 def ledger(session: Session, household_id: UUID) -> CartLedger | None:
     session.expire_all()
     return session.get_one(Household, household_id).cart_ledger
@@ -54,6 +63,8 @@ def test_the_households_own_items_are_set_aside_while_the_cart_is_filled_then_pu
     )
     assert cart_now(codex_home) == {ONIONS: 1, "555": 4}
     assert ledger(session, household_id) is None
+    # Reuses the cart returned by address selection instead of making an extra cart read.
+    assert {"retailer_name": "Wegmans"} not in cart_calls(codex_home)
 
 
 def test_a_product_the_household_already_has_goes_back_to_its_own_count(
@@ -102,6 +113,7 @@ def test_a_run_that_stopped_midway_is_put_back_by_the_next(
     # Its own items, as they were before both runs.
     assert kept is not None and {line.product_id for line in kept.set_aside} == {"888", ONIONS}
     assert cart_now(codex_home) == {"888": 1, ONIONS: 1}
+    assert {"retailer_name": "Wegmans"} in cart_calls(codex_home)
 
 
 def test_a_product_the_cart_doesnt_take_is_named(

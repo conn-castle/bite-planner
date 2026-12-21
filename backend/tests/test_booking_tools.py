@@ -209,8 +209,9 @@ def test_a_day_with_no_window_for_the_time_needs_another_day_or_time(
     assert (state.window, state.no_window) == (None, True)
 
 
+@pytest.mark.parametrize("via_schedule", [False, True])
 def test_a_disappearing_day_does_not_poison_the_remaining_availability(
-    tmp_path: Path, instacart_site: str
+    tmp_path: Path, instacart_site: str, via_schedule: bool
 ) -> None:
     directory = make_job_dir(tmp_path, instacart_site, by=time(9))
 
@@ -231,13 +232,16 @@ def test_a_disappearing_day_does_not_poison_the_remaining_availability(
             tab_name(DAY),
         )
         page = await opened.snapshot()
-        names = re.findall(r'tab "([^"\n]+)"', page)
-        for name in names:
-            page = await opened.click(ref(page, 'tab "' + re.escape(name) + '"'))
-            offered = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
-            await checkout.record_day(
-                directory, opened, ref(page, 'tab "' + re.escape(name) + '"'), offered
-            )
+        if via_schedule:
+            await checkout.record_schedule(directory, opened, ref(page, 'tab "'))
+        else:
+            names = re.findall(r'tab "([^"\n]+)"', page)
+            for name in names:
+                page = await opened.click(ref(page, 'tab "' + re.escape(name) + '"'))
+                offered = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
+                await checkout.record_day(
+                    directory, opened, ref(page, 'tab "' + re.escape(name) + '"'), offered
+                )
         await checkout.propose_delivery(directory, opened)
 
     in_browser(directory, steps)
@@ -350,22 +354,33 @@ def test_a_changed_address_or_card_is_recorded_and_nothing_is_ordered(
 
 
 def test_place_order_presses_it_once_the_worker_says_go_then_the_confirmation_is_read(
-    job_dir: Path,
+    job_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def steps(opened: Browser) -> tuple[str, ClickRequest, str]:
+    async def steps(opened: Browser) -> tuple[str, ClickRequest, str, int]:
         page = await reported(opened)
+        settles = 0
+        orig_settle = opened._settled_tree
+
+        async def count_settle(ref: str | None = None) -> str:
+            nonlocal settles
+            settles += 1
+            return await orig_settle(ref)
+
+        monkeypatch.setattr(opened, "_settled_tree", count_settle)
         answering = asyncio.create_task(worker_answers(job_dir, ClickAnswer.GO))
         said = await checkout.place_order(job_dir, opened, ref(page, 'button "Place order"'))
         asked = await answering
+        place_settles = settles
         page = await opened.snapshot()
         when = ref(page, "Arriving")
         confirmed = await checkout.record_confirmation(
             job_dir, opened, ref(page, '"Order ID'), when, when, ref(page, "Your payment method")
         )
-        return said, asked, confirmed.order_number
+        return said, asked, confirmed.order_number, place_settles
 
-    said, asked, number = in_browser(job_dir, steps)
+    said, asked, number, place_settles = in_browser(job_dir, steps)
 
+    assert place_settles == 1
     assert said.startswith("Place order was pressed.")
     assert asked == ClickRequest(
         total_cents=1959 + 249 + 196,

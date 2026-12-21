@@ -96,13 +96,7 @@ async def to_checkout(opened: Browser) -> str:
 
 async def schedule_and_tip(opened: Browser, page: str) -> str:
     page = await opened.click(ref(page, 'button "Schedule'))
-    names = re.findall(r'tab "([^"\n]+)"', page)
-    for name in names:
-        page = await opened.click(ref(page, 'tab "' + re.escape(name) + '"'))
-        offered = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
-        await checkout.record_day(
-            opened.job_dir, opened, ref(page, 'tab "' + re.escape(name) + '"'), offered
-        )
+    page = await checkout.record_schedule(opened.job_dir, opened, ref(page, 'tab "'))
     page = await opened.click(ref(page, 'button "4pm'))
     page = await opened.click(ref(page, 'button "Other"'))
     page = await opened.type(ref(page, 'textbox "Other amount"'), "1.96")
@@ -372,6 +366,160 @@ def test_an_open_dialog_is_shown_alone_and_find_looks_everywhere(job_dir: Path) 
     assert re.fullmatch(
         r'Page: /store/wegmans/storefront\n- button "Go to checkout" \[ref=\w+\]', found
     )
+
+
+def test_settling_scopes_to_dialogs_skips_find_and_double_settle_and_caps_wall_clock(
+    job_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def steps(opened: Browser) -> tuple[str, str, int, int, int, int]:
+        settle_calls = wait_calls = snapshot_calls = 0
+        orig_settle = opened._settled_tree
+        orig_wait = opened.page.wait_for_timeout
+        orig_snap = opened.page.aria_snapshot
+
+        async def count_settle(ref: str | None = None) -> str:
+            nonlocal settle_calls
+            settle_calls += 1
+            return await orig_settle(ref)
+
+        async def count_wait(timeout: float) -> None:
+            nonlocal wait_calls
+            wait_calls += 1
+            await orig_wait(timeout)
+
+        monkeypatch.setattr(opened, "_settled_tree", count_settle)
+        monkeypatch.setattr(opened.page, "wait_for_timeout", count_wait)
+
+        page = await opened.open("/store/wegmans/storefront")
+        # Continuously mutate background outside the Cart dialog.
+        await opened.page.evaluate(
+            "() => { let n = 0; setInterval(() => {"
+            " document.querySelector('h1').textContent = 'W ' + (++n) }, 10) }"
+        )
+        settle_calls = wait_calls = 0
+        cart = await opened.click(ref(page, 'button "View cart"'))
+        click_settles, click_waits = settle_calls, wait_calls
+
+        settle_calls = 0
+        found = await opened.find("go to checkout")
+        find_settles = settle_calls
+
+        # Wall-clock cap: slow snapshots on a churning full page stop near SETTLE_MAX_MS.
+        monkeypatch.setattr(checkout, "SETTLE_MAX_MS", 150)
+
+        async def slow_snap(**kwargs: Any) -> str:
+            nonlocal snapshot_calls
+            snapshot_calls += 1
+            await asyncio.sleep(0.06)
+            return await orig_snap(**kwargs)
+
+        monkeypatch.setattr(opened.page, "aria_snapshot", slow_snap)
+        await opened.page.evaluate("() => { document.getElementById('cart').hidden = true }")
+        await orig_settle()
+        return cart, found, click_settles, click_waits, find_settles, snapshot_calls
+
+    cart, found, click_settles, click_waits, find_settles, cap_snaps = in_browser(job_dir, steps)
+
+    assert "A dialog is open" in cart
+    assert 'button "Go to checkout"' in found
+    assert (click_settles, click_waits, find_settles) == (1, 1, 0)
+    assert cap_snaps <= 3
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["async_and_radio", "empty_last_day", "no_windows", "disappearing_day"],
+)
+def test_record_schedule_reads_live_dom_variants_in_one_call(job_dir: Path, scenario: str) -> None:
+    async def steps(opened: Browser) -> str:
+        page = await to_checkout(opened)
+        page = await opened.click(ref(page, 'button "Schedule'))
+        if scenario == "async_and_radio":
+            await opened.page.evaluate(
+                """() => {
+                    const render = window.days
+                    window.days = () => {
+                        render()
+                        const tabs = document.querySelectorAll('#days [role=tab]')
+                        tabs[0].disabled = true
+                        document.getElementById('times').innerHTML = [
+                            '<button type="button">10am–Noon $0</button>',
+                            '<button type="button" disabled>Noon–2pm Full</button>',
+                            '<button type="button" style="display:none">2pm–4pm $0</button>',
+                            '<div role="button" aria-disabled="true">4pm–6pm</div>',
+                            '<label><input type="radio" name="w"><span>6pm–8pm Free</span></label>',
+                        ].join('')
+                    }
+                    window.pickDay = offset => {
+                        setTimeout(() => { day = offset; window.days() }, 40)
+                    }
+                    window.days()
+                }"""
+            )
+        elif scenario == "empty_last_day":
+            await opened.page.evaluate(
+                """() => {
+                    const render = window.days
+                    window.days = () => {
+                        render()
+                        if (day === 5) document.getElementById('times').innerHTML = '<p>Full</p>'
+                    }
+                    window.days()
+                }"""
+            )
+        elif scenario == "no_windows":
+            await opened.page.evaluate(
+                """() => {
+                    const render = window.days
+                    window.days = () => {
+                        render()
+                        document.getElementById('times').innerHTML =
+                            '<button type="button" disabled>10am–Noon Full</button>'
+                    }
+                    window.days()
+                }"""
+            )
+        elif scenario == "disappearing_day":
+            await opened.page.evaluate(
+                """() => {
+                    const render = window.days
+                    let removed = false
+                    window.days = () => {
+                        if (removed) {
+                            const old = document.getElementById('days')
+                            const fresh = document.createElement('div')
+                            fresh.id = 'days'
+                            fresh.setAttribute('role', 'tablist')
+                            old.replaceWith(fresh)
+                        }
+                        render()
+                        if (removed) document.querySelectorAll('#days [role=tab]')[3]?.remove()
+                    }
+                    const origPick = window.pickDay
+                    window.pickDay = offset => { removed = true; origPick(offset) }
+                    window.days()
+                }"""
+            )
+        page = await opened.snapshot()
+        return await checkout.record_schedule(job_dir, opened, ref(page, 'tab "'))
+
+    reply = in_browser(job_dir, steps)
+    state = load_state(job_dir)
+    assert state.availability is not None
+    assert set(state.offered_days) == {d.day for d in state.availability.days}
+    if scenario == "async_and_radio":
+        assert len(state.availability.days) == 6
+        assert state.availability.days[0].windows == []
+        assert all(len(d.windows) == 2 for d in state.availability.days[1:])
+    elif scenario == "empty_last_day":
+        assert state.availability.days[-1].windows == []
+        assert 'button "4pm–6pm $0"' in reply
+    elif scenario == "no_windows":
+        assert len(state.availability.days) == 6
+        assert all(d.windows == [] for d in state.availability.days)
+        assert "No available delivery windows" in reply
+    else:
+        assert len(state.availability.days) == 5
 
 
 # The worker image's browser: Playwright runs only the build it was released with.

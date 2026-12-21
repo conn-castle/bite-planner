@@ -136,17 +136,7 @@ async def use_tools() -> None:
             return match.group(1) or match.group(2)
 
         async def record_schedule(page: str) -> str:
-            names = re.findall(r'tab "([^"\n]+)"', page)
-            for name in names:
-                page = await page_after(
-                    "click", {"ref": ref(page, 'tab "' + re.escape(name) + '"')}
-                )
-                refs = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
-                await call(
-                    "record_day",
-                    {"day": ref(page, 'tab "' + re.escape(name) + '"'), "windows": refs},
-                )
-            return page
+            return await page_after("record_schedule", {"day": ref(page, 'tab "')})
 
         booking = prompt.startswith("Book the household's")
         if "meal-edit" in server["args"]:

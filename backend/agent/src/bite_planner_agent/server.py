@@ -440,15 +440,15 @@ def checkout_server(job_dir: Path) -> MCPServer:
             return f"Recorded: {', '.join(settings)}."
 
     @server.tool()
-    async def record_day(
-        day: Annotated[str, Field(description="The ref of a delivery-day tab, selected.")],
-        windows: Annotated[
-            list[Ref], Field(description="Every enabled window on this day; [] if none.")
+    async def record_schedule(
+        day: Annotated[
+            str,
+            Field(description="The ref of any delivery-day tab in the open Schedule dialog."),
         ],
     ) -> str:
-        """Read actual available windows. Visit and record every day in the schedule's tablist."""
-        found = await act(checkout.record_day(job_dir, opened[0], day, windows))
-        return f"Recorded {len(found)} available windows. Record the other days too."
+        """Visit and record every delivery-day tab and its available windows in the open
+        Schedule dialog, in one step. Returns the summary and the current dialog."""
+        return await act(checkout.record_schedule(job_dir, opened[0], day))
 
     @server.tool()
     async def report(
