@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import pytest
@@ -96,13 +97,7 @@ async def to_checkout(opened: Browser) -> str:
 
 async def schedule_and_tip(opened: Browser, page: str) -> str:
     page = await opened.click(ref(page, 'button "Schedule'))
-    names = re.findall(r'tab "([^"\n]+)"', page)
-    for name in names:
-        page = await opened.click(ref(page, 'tab "' + re.escape(name) + '"'))
-        offered = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
-        await checkout.record_day(
-            opened.job_dir, opened, ref(page, 'tab "' + re.escape(name) + '"'), offered
-        )
+    page = await checkout.record_schedule(opened.job_dir, opened)
     page = await opened.click(ref(page, 'button "4pm'))
     page = await opened.click(ref(page, 'button "Other"'))
     page = await opened.type(ref(page, 'textbox "Other amount"'), "1.96")
@@ -372,6 +367,90 @@ def test_an_open_dialog_is_shown_alone_and_find_looks_everywhere(job_dir: Path) 
     assert re.fullmatch(
         r'Page: /store/wegmans/storefront\n- button "Go to checkout" \[ref=\w+\]', found
     )
+
+
+def test_a_dialog_is_shown_though_the_page_behind_it_never_stops_changing(job_dir: Path) -> None:
+    async def steps(opened: Browser) -> float:
+        page = await opened.open("/store/wegmans/storefront")
+        await opened.page.evaluate(
+            "setInterval(() => { document.querySelector('h1').textContent = Date.now() }, 10)"
+        )
+        started = monotonic()
+        await opened.click(ref(page, 'button "View cart"'))
+        await opened.find("go to checkout")
+        return monotonic() - started
+
+    # Neither waits its longest for the page behind: only what's shown has to settle.
+    assert in_browser(job_dir, steps) < checkout.SETTLE_MAX_MS / 1000
+
+
+def test_every_day_is_recorded_in_one_step_with_only_its_enabled_windows(job_dir: Path) -> None:
+    async def steps(opened: Browser) -> str:
+        page = await to_checkout(opened)
+        with pytest.raises(CheckoutRefused, match="Open Schedule first"):
+            await checkout.record_schedule(job_dir, opened)
+        await opened.click(ref(page, 'button "Schedule'))
+        await opened.page.evaluate(
+            """() => {
+                const render = window.days
+                window.days = () => {
+                    render()
+                    document.querySelector('#days [role=tab]').disabled = true
+                    document.querySelector('#times button').disabled = true
+                    document.getElementById('times').insertAdjacentHTML('beforeend',
+                        '<label><input type="radio" name="w" checked> 6pm–8pm $0</label>'
+                        + '<div role="option" aria-selected="true">8pm–10pm $0</div>'
+                        + '<div role="option" aria-selected="true" aria-disabled="true">'
+                        + '10pm–11pm $0</div>')
+                }
+                window.days()
+            }"""
+        )
+        return await checkout.record_schedule(job_dir, opened)
+
+    page = in_browser(job_dir, steps)
+
+    availability = load_state(job_dir).availability
+    assert availability is not None
+    assert [len(day.windows) for day in availability.days] == [0, 5, 5, 5, 5, 5]
+    assert "A dialog is open" in page and 'button "4pm–6pm $0"' in page
+
+
+def test_a_final_day_that_disappears_on_click_is_dropped_from_offered_days(job_dir: Path) -> None:
+    async def steps(opened: Browser) -> checkout.Checkout:
+        page = await to_checkout(opened)
+        await opened.click(ref(page, 'button "Schedule'))
+        await opened.page.evaluate(
+            """() => {
+                const render = window.days
+                let dropped = false
+                window.days = () => {
+                    render()
+                    if (dropped) document.querySelectorAll('#days [role=tab]')[5]?.remove()
+                }
+                const origPick = window.pickDay
+                window.pickDay = offset => {
+                    if (offset === 5) dropped = true
+                    origPick(offset === 5 ? 4 : offset)
+                }
+                window.days()
+            }"""
+        )
+        page = await checkout.record_schedule(job_dir, opened)
+        page = await opened.click(ref(page, 'button "4pm'))
+        page = await opened.click(ref(page, 'button "Other"'))
+        page = await opened.type(ref(page, 'textbox "Other amount"'), "1.96")
+        page = await opened.click(ref(page, 'button "Save Tip"'))
+        return await checkout.report(
+            job_dir, opened, refs_of(page, ["Delivery with Instacart", "Service fee"])
+        )
+
+    read = in_browser(job_dir, steps)
+    state = load_state(job_dir)
+    assert state.availability is not None
+    assert len(state.offered_days) == len(state.availability.days) == 5
+    assert state.offered_days == [day.day for day in state.availability.days]
+    assert read.total_cents == 2404
 
 
 # The worker image's browser: Playwright runs only the build it was released with.

@@ -21,9 +21,9 @@ presses Place order: only `place_order` does, once.
    offers (only enabled windows; [] if none). It says which window to click;
    click it and save the choice. Today or Tomorrow may be the tab's label.
    Never choose another day or a window ending after the approved time.
-   If the approved day is missing or no approved window works, visit and
-   `record_day` EVERY displayed day tab and its enabled window refs, including
-   days with [] windows. Then call `propose_delivery` and stop. This records
+   If the approved day is missing or no approved window works, call
+   `record_schedule` (it visits and records EVERY displayed day tab, including
+   days with no windows). Then call `propose_delivery` and stop. This records
    an alternative for the member to approve; NEVER purchase the alternative.
 3. Call `tip` with the ref of the items' total line in the order summary, and
    set the delivery tip to exactly that amount (the tip's other or custom

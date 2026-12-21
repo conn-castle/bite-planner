@@ -230,14 +230,7 @@ def test_a_disappearing_day_does_not_poison_the_remaining_availability(
             }""",
             tab_name(DAY),
         )
-        page = await opened.snapshot()
-        names = re.findall(r'tab "([^"\n]+)"', page)
-        for name in names:
-            page = await opened.click(ref(page, 'tab "' + re.escape(name) + '"'))
-            offered = re.findall(r'button "[^"\n]*(?:am|pm|Noon)[^"\n]*" \[ref=(\w+)\]', page)
-            await checkout.record_day(
-                directory, opened, ref(page, 'tab "' + re.escape(name) + '"'), offered
-            )
+        await checkout.record_schedule(directory, opened)
         await checkout.propose_delivery(directory, opened)
 
     in_browser(directory, steps)

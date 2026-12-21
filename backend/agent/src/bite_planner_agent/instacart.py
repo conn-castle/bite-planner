@@ -470,6 +470,7 @@ class Instacart:
         self.server = server
         self.retailer = retailer
         self.address: DeliveryAddress | None = None
+        self.last_cart: Cart | None = None
 
     def addresses(self) -> list[DeliveryAddress]:
         """Read saved addresses without selecting one or modifying a cart."""
@@ -520,6 +521,7 @@ class Instacart:
         data = _widget_data(result, _CartData, CART_TOOL)
         if data.selected_service_type != "DELIVERY":
             raise InstacartError("Delivery address: Instacart didn't switch the cart to delivery.")
+        self.last_cart = self._cart_from(data)
         self.address = address
         return address
 
@@ -548,6 +550,11 @@ class Instacart:
 
     def _cart(self, arguments: Json) -> Cart:
         data = _widget_data(self.server.call_tool(CART_TOOL, arguments), _CartData, CART_TOOL)
+        self.last_cart = self._cart_from(data)
+        return self.last_cart
+
+    @staticmethod
+    def _cart_from(data: _CartData) -> Cart:
         valid = data.cart.validation.status == "VALID"
         return Cart(
             items=[
