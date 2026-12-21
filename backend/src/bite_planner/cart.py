@@ -146,9 +146,8 @@ def filled(household_id: UUID, lines: list[CartLine], address: Address) -> Itera
             else:
                 log.warning("cart.put_back_leftovers", extra={"set_aside": len(leftover.set_aside)})
             _save_ledger(household_id, None)
-            own = store.cart().items
-        else:
-            own = (store.last_cart if store.last_cart is not None else store.cart()).items
+        # Selecting the address read the cart: it's read again only once items went back.
+        own = (store.cart() if leftover or store.last_cart is None else store.last_cart).items
         ledger = CartLedger(
             set_aside=[
                 OwnItem(

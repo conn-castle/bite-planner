@@ -23,7 +23,6 @@ agent's context or the logs.
 import asyncio
 import json
 import re
-import textwrap
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -43,7 +42,7 @@ from bite_planner_agent.jobfiles import locked, read_context, replace_file
 from bite_planner_agent.windows import Window
 
 if TYPE_CHECKING:
-    from playwright.async_api import BrowserContext, ElementHandle, Locator, Page
+    from playwright.async_api import BrowserContext, Locator, Page
 
 SITE = "https://www.instacart.com"
 # The household's session, as the worker hands it over, and as the tools hand it back,
@@ -72,216 +71,6 @@ MAX_SNAPSHOT_CHARS = 15_000
 MAX_FOUND = 40
 PLACE_ORDER = re.compile(r"place\s*order", re.I)
 INSTACART_COOKIE = re.compile(r"(^|\.)instacart\.com$")
-_DIALOG_PATTERN = r"^\s*- (?:alert)?dialog\b"
-
-_NAMES_JS = """element => {
-    const named = each => {
-        const labelledBy = (each.getAttribute('aria-labelledby') || '')
-            .split(/\\s+/).filter(Boolean)
-            .map(id => document.getElementById(id)?.textContent || '')
-        const labels = [...(each.labels || [])].map(label => label.textContent)
-        return [each.innerText, each.getAttribute('aria-label'), ...labelledBy,
-            ...labels, each.title, each.value, each.alt]
-    }
-    const control = element.closest(
-        'button, a, [role=button], [role=link], input[type=submit], input[type=button]')
-    const its = control && control !== element ? named(control) : []
-    return [...named(element), ...its].filter(Boolean).join(' ')
-}"""
-
-_ELEMENT_TEXT_JS = """element => {
-    const text = element.innerText ?? element.textContent ?? ''
-    const name = element.getAttribute('aria-label') || ''
-    return text.length >= name.length ? text : name
-}"""
-
-_SCHEDULE_TABS_JS = """list => {
-    if (!list.isConnected) return null
-    const isDisabled = el => {
-        if (el.matches(':disabled')) return true
-        let cur = el
-        while (cur) {
-            const attr = cur.getAttribute?.('aria-disabled')
-            if (attr && attr.toLowerCase() === 'true') return true
-            cur = cur.parentElement
-        }
-        return false
-    }
-    const textOf = el => {
-        const text = (el.innerText ?? el.textContent ?? '').trim()
-        const name = (el.getAttribute('aria-label') || '').trim()
-        return text.length >= name.length ? text : name
-    }
-    return [...list.querySelectorAll('[role=tab]')].map((tab, index) => ({
-        index,
-        text: textOf(tab),
-        selected: tab.getAttribute('aria-selected') === 'true',
-        disabled: isDisabled(tab),
-    }))
-}"""
-
-_RELOCATE_TABLIST_JS = """dialog => {
-    const isVisible = el => {
-        if (!el || !el.isConnected) return false
-        const style = getComputedStyle(el)
-        if (style.visibility === 'hidden' || style.visibility === 'collapse') return false
-        const rect = el.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0
-    }
-    const container = dialog && dialog.isConnected
-        ? dialog
-        : [...document.querySelectorAll('[role=dialog], [role=alertdialog]')]
-            .filter(isVisible).at(-1) || document
-    return [...container.querySelectorAll('[role=tablist]')].find(
-        list => isVisible(list) && list.querySelector('[role=tab]')
-    ) || null
-}"""
-
-_SCHEDULE_WINDOWS_JS = """(list, selectedIndex) => {
-    if (!list.isConnected) return { status: 'not_selected' }
-    const tabs = [...list.querySelectorAll('[role=tab]')]
-    const tab = tabs[selectedIndex]
-    if (!tab) return { status: 'not_selected' }
-    const isVisible = el => {
-        if (!el || !el.isConnected) return false
-        if (el.closest('[aria-hidden="true"]')) return false
-        const style = getComputedStyle(el)
-        if (style.visibility === 'hidden' || style.visibility === 'collapse') return false
-        const rect = el.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0
-    }
-    const isControlVisible = el => {
-        if (isVisible(el)) return true
-        if (el.matches('input[type="radio"]')) {
-            const style = getComputedStyle(el)
-            if (
-                style.display !== 'none' &&
-                style.visibility !== 'hidden' &&
-                style.visibility !== 'collapse'
-            ) {
-                const labels = [...(el.labels || [])]
-                const parentLabel = el.closest('label')
-                if (parentLabel && !labels.includes(parentLabel)) labels.push(parentLabel)
-                return labels.some(isVisible)
-            }
-        }
-        return false
-    }
-    const isDisabled = el => {
-        if (el.matches(':disabled')) return true
-        let cur = el
-        while (cur) {
-            const attr = cur.getAttribute?.('aria-disabled')
-            if (attr && attr.toLowerCase() === 'true') return true
-            cur = cur.parentElement
-        }
-        if (el.tagName !== 'BUTTON' && el.tagName !== 'INPUT') {
-            const nested = el.querySelector('input[type="radio"]')
-            if (nested && isDisabled(nested)) return true
-        }
-        return false
-    }
-    if (isDisabled(tab) || tab.getAttribute('aria-selected') !== 'true') {
-        return { status: 'not_selected' }
-    }
-    const textsOf = el => {
-        const text = (el.innerText ?? '').trim()
-        const ariaLabel = (el.getAttribute('aria-label') || '').trim()
-        const out = []
-        if (text || ariaLabel) {
-            const [first, second] = text.length >= ariaLabel.length
-                ? [text, ariaLabel]
-                : [ariaLabel, text]
-            if (first) out.push(first)
-            if (second && second !== first) out.push(second)
-            return out
-        }
-        const labelledBy = (el.getAttribute('aria-labelledby') || '')
-            .split(/\\s+/).filter(Boolean)
-            .map(id => {
-                const target = document.getElementById(id)
-                return (target?.innerText ?? target?.textContent ?? '').trim()
-            })
-            .filter(Boolean)
-            .join(' ')
-        if (labelledBy) out.push(labelledBy)
-        const labels = [...(el.labels || [])]
-            .map(label => (label.innerText ?? label.textContent ?? '').trim())
-            .filter(Boolean)
-            .join(' ')
-        if (labels && labels !== labelledBy) out.push(labels)
-        return out
-    }
-    const idsOf = (el, attr) => (el.getAttribute(attr) || '').split(/\\s+/).filter(Boolean)
-    const otherTabs = tabs.filter(t => t !== tab)
-    const otherTabIds = new Set(otherTabs.map(t => t.id).filter(Boolean))
-    const otherControlledIds = new Set(otherTabs.flatMap(t => idsOf(t, 'aria-controls')))
-    const ownedByOther = el => idsOf(el, 'aria-labelledby').some(id => otherTabIds.has(id))
-    const dialog = list.closest('[role=dialog], [role=alertdialog]')
-    const scope = dialog || list.parentElement
-    let roots = []
-    const controls = idsOf(tab, 'aria-controls')
-    if (controls.length) {
-        roots = controls
-            .map(id => document.getElementById(id))
-            .filter(el => isVisible(el) && !ownedByOther(el))
-        if (!roots.length) return { status: 'pending' }
-    } else if (scope) {
-        const allPanels = [...scope.querySelectorAll('[role=tabpanel]')]
-        if (allPanels.length) {
-            const myPanels = tab.id
-                ? allPanels.filter(p => idsOf(p, 'aria-labelledby').includes(tab.id))
-                : []
-            if (myPanels.length) {
-                roots = myPanels.filter(isVisible)
-                if (!roots.length) return { status: 'pending' }
-            } else {
-                const unownedVisible = allPanels.filter(
-                    p => isVisible(p) && !(p.id && otherControlledIds.has(p.id)) && !ownedByOther(p)
-                )
-                if (!unownedVisible.length) return { status: 'pending' }
-                roots = unownedVisible
-            }
-        }
-    }
-    if (!roots.length && scope) {
-        const groups = [...scope.querySelectorAll('[role=radiogroup]')].filter(
-            g => !list.contains(g) && isVisible(g)
-        )
-        if (groups.length) roots = groups
-    }
-    if (!roots.length && dialog) {
-        roots = [dialog]
-    }
-    if (!roots.length) return { status: 'ready', candidates: [] }
-    const isBusyAttr = el => (el.getAttribute?.('aria-busy') || '').toLowerCase() === 'true'
-    const isBusy = root => {
-        let cur = root
-        while (cur) {
-            if (isBusyAttr(cur)) return true
-            if (cur === dialog) break
-            cur = cur.parentElement
-        }
-        return [...root.querySelectorAll('[aria-busy]')].some(
-            child => !list.contains(child) && isVisible(child) && isBusyAttr(child)
-        )
-    }
-    if (roots.some(isBusy)) return { status: 'pending' }
-    const selector = 'button, [role="button"], input[type="radio"], [role="radio"], [role="option"]'
-    const seen = new Set()
-    const candidates = []
-    for (const root of roots) {
-        for (const el of root.querySelectorAll(selector)) {
-            if (seen.has(el)) continue
-            seen.add(el)
-            if (list.contains(el) || el.getAttribute('role') === 'tab') continue
-            if (isDisabled(el) || !isControlVisible(el)) continue
-            const texts = textsOf(el)
-            if (texts.length) candidates.push(texts)
-        }
-    }
-    return { status: 'ready', candidates }
-}"""
 
 
 class CheckoutRefused(Exception):
@@ -463,6 +252,11 @@ def subtree(tree: str, pattern: str, last: bool = False) -> str:
     return "\n".join(lines[start:end])
 
 
+def _dialog(tree: str) -> str:
+    """The open dialog's part of an accessibility tree (the last, if several are)."""
+    return subtree(tree, r"^\s*- (?:alert)?dialog\b", last=True)
+
+
 def label_of(text: str) -> str:
     """A summary line's label: its first line, without an amount after it."""
     first = text.strip().splitlines()[0] if text.strip() else ""
@@ -521,15 +315,6 @@ def check_checkout(checkout: Checkout, job: CheckoutJob) -> list[str]:
     return problems
 
 
-def _settle_key(url: str, tree: str, ref: str | None = None) -> tuple[str, str, str]:
-    """The part of the tree whose stability matters for what will be shown next."""
-    if ref and (part := subtree(tree, rf"\[ref={re.escape(ref)}\]")):
-        return (url, "element", textwrap.dedent(part))
-    if dialog := subtree(tree, _DIALOG_PATTERN, last=True):
-        return (url, "dialog", textwrap.dedent(dialog))
-    return (url, "page", tree)
-
-
 @dataclass
 class Browser:
     """The browser the tools drive: one page, signed in with the session."""
@@ -539,12 +324,18 @@ class Browser:
     context: BrowserContext
     page: Page
 
-    def _format_snapshot(self, tree: str, ref: str | None = None) -> str:
+    async def snapshot(self, ref: str | None = None) -> str:
+        """What's on screen as the agent sees it: the page's path, and the
+        accessibility tree (each element with its ref) of the dialog that's open,
+        if one is (as a person sees only it), else of the page; or of one element.
+        Always cut from the whole page's tree: a tree of just one element numbers
+        the refs anew, and the ones the agent has would stop working."""
+        tree = await self._settled_tree()
         if ref:
             shown, tree = "Element:", subtree(tree, rf"\[ref={re.escape(ref)}\]")
             if not tree:
                 raise CheckoutRefused(f"There's no element {ref} on the page now: look again.")
-        elif dialog := subtree(tree, _DIALOG_PATTERN, last=True):
+        elif dialog := _dialog(tree):
             shown, tree = "A dialog is open (the page behind it isn't shown):", dialog
         else:
             shown = "The page:"
@@ -556,32 +347,19 @@ class Browser:
             )
         return f"Page: {self.path()}\n{shown}\n{tree}"
 
-    async def snapshot(self, ref: str | None = None) -> str:
-        """What's on screen as the agent sees it: the page's path, and the
-        accessibility tree (each element with its ref) of the dialog that's open,
-        if one is (as a person sees only it), else of the page; or of one element.
-        Always cut from the whole page's tree: a tree of just one element numbers
-        the refs anew, and the ones the agent has would stop working."""
-        return self._format_snapshot(await self._settled_tree(ref), ref)
-
-    async def _settled_tree(self, ref: str | None = None, *, max_ms: float | None = None) -> str:
-        """The page's tree once what will be shown has stopped changing (or as it
-        is after the longest wait): a page still loading shows little."""
-        check = self.job.settle_check_ms
-        limit_ms = SETTLE_MAX_MS if max_ms is None else max_ms
-        deadline = monotonic() + limit_ms / 1000
+    async def _settled_tree(self) -> str:
+        """The page's tree once what's shown of it (the open dialog, else all of
+        it) has stopped changing, or as it is after the longest wait: a page still
+        loading shows little, and the page behind a dialog may never stop."""
+        deadline = monotonic() + SETTLE_MAX_MS / 1000
         tree = await self.page.aria_snapshot(mode="ai")
-        previous = _settle_key(self.page.url, tree, ref)
-        while True:
-            remaining_ms = (deadline - monotonic()) * 1000
-            if remaining_ms <= 0:
-                return tree
-            await self.page.wait_for_timeout(min(check, remaining_ms))
+        while monotonic() < deadline:
+            previous = tree
+            await self.page.wait_for_timeout(self.job.settle_check_ms)
             tree = await self.page.aria_snapshot(mode="ai")
-            current = _settle_key(self.page.url, tree, ref)
-            if current == previous:
-                return tree
-            previous = current
+            if (_dialog(tree) or tree) == (_dialog(previous) or previous):
+                break
+        return tree
 
     def path(self) -> str:
         return re.sub(r"[?#].*", "", self.page.url.removeprefix(self.job.site)) or "/"
@@ -595,13 +373,12 @@ class Browser:
         more = f"\n… and {len(found) - MAX_FOUND} more" if len(found) > MAX_FOUND else ""
         return f"Page: {self.path()}\n" + "\n".join(found[:MAX_FOUND]) + more
 
-    async def _locator_text(self, element: Locator) -> str:
-        text: str = await element.evaluate(_ELEMENT_TEXT_JS)
-        return text
-
     async def element_text(self, ref: str) -> str:
         """An element's text (and its accessible name, when that says more)."""
-        return await self._locator_text(await self._element(ref))
+        element = await self._element(ref)
+        text = await element.inner_text()
+        name = await element.get_attribute("aria-label") or ""
+        return text if len(text) >= len(name) else name
 
     async def _element(self, ref: str) -> Locator:
         from playwright.async_api import Error as PlaywrightError
@@ -615,16 +392,29 @@ class Browser:
             raise CheckoutRefused(f"There's no element {ref} on the page now: look again.")
         return element
 
-    async def _element_names(self, element: Locator | ElementHandle) -> str:
+    async def _names(self, ref: str) -> str:
         """Everything an element is called, and the control it's part of (a click
         on an icon in a button presses the button): their text and each place an
         accessible name can come from (a label, what labels it, its title, value,
         or alt)."""
-        names: str = await element.evaluate(_NAMES_JS)
+        element = await self._element(ref)
+        names: str = await element.evaluate(
+            """element => {
+                const named = each => {
+                    const labelledBy = (each.getAttribute('aria-labelledby') || '')
+                        .split(/\\s+/).filter(Boolean)
+                        .map(id => document.getElementById(id)?.textContent || '')
+                    const labels = [...(each.labels || [])].map(label => label.textContent)
+                    return [each.innerText, each.getAttribute('aria-label'), ...labelledBy,
+                        ...labels, each.title, each.value, each.alt]
+                }
+                const control = element.closest(
+                    'button, a, [role=button], [role=link], input[type=submit], input[type=button]')
+                const its = control && control !== element ? named(control) : []
+                return [...named(element), ...its].filter(Boolean).join(' ')
+            }"""
+        )
         return names
-
-    async def _names(self, ref: str) -> str:
-        return await self._element_names(await self._element(ref))
 
     def on_site(self) -> bool:
         return urlparse(self.page.url).hostname == urlparse(self.job.site).hostname
@@ -643,20 +433,16 @@ class Browser:
             )
         await self.page.goto(f"{self.job.site}{path}", wait_until="domcontentloaded")
         await self._stay_on_site()
-        tree = await self._settled_tree()
-        await self._stay_on_site()
-        return self._format_snapshot(tree)
+        return await self.snapshot()
 
     async def click(self, ref: str) -> str:
         await self._stay_on_site()
-        element = await self._element(ref)
-        if PLACE_ORDER.search(await self._element_names(element)):
+        if PLACE_ORDER.search(await self._names(ref)):
             raise CheckoutRefused("Placing the order isn't yours to do: never press Place order.")
-        await element.click()
+        await (await self._element(ref)).click()
+        page = await self.snapshot()
         await self._stay_on_site()
-        tree = await self._settled_tree()
-        await self._stay_on_site()
-        return self._format_snapshot(tree)
+        return page
 
     async def type(self, ref: str, text: str) -> str:
         await self._stay_on_site()
@@ -711,13 +497,12 @@ async def record_replacements(job_dir: Path, opened: Browser, refs: list[str]) -
     """The out-of-stock setting each cart item shows, read from those elements:
     one for every product in the cart."""
     count = opened.job.cart_items
-    unique_refs = list(dict.fromkeys(refs))
-    if len(unique_refs) != count:
+    if len(set(refs)) != count:
         raise CheckoutRefused(
             f"The cart has {count} products: give the ref of each one's out-of-stock "
-            f"(replacement) setting, {count} in all (you gave {len(unique_refs)})."
+            f"(replacement) setting, {count} in all (you gave {len(set(refs))})."
         )
-    texts = await asyncio.gather(*(opened.element_text(ref) for ref in unique_refs))
+    texts = await asyncio.gather(*(opened.element_text(ref) for ref in set(refs)))
     shown = [" ".join(text.split()) for text in texts]
     if not all(re.search(r"replace|refund", setting, re.I) for setting in shown):
         raise CheckoutRefused("Those aren't all out-of-stock settings (like Replace with ...).")
@@ -766,17 +551,13 @@ async def report(job_dir: Path, opened: Browser, refs: ReportRefs) -> Checkout:
     await opened._stay_on_site()
     if len(set(refs.all())) != len(refs.all()):
         raise CheckoutRefused("Each part is a different element: point at each one once.")
-    items, total, delivery_raw = await asyncio.gather(
-        opened.element_text(refs.items),
-        opened.element_text(refs.total),
-        opened.element_text(refs.delivery),
-    )
+    items, total = await opened.element_text(refs.items), await opened.element_text(refs.total)
     problems = []
     if not re.search(r"\bitems?\b", label_of(items), re.I):
         problems.append('The items\' total is the line that says how many items ("30 items").')
     if not re.match(r"total\b", label_of(total), re.I):
         problems.append("The total is the line labeled Total.")
-    delivery = " ".join(delivery_raw.split())
+    delivery = " ".join((await opened.element_text(refs.delivery)).split())
     if re.search(r"priority|fast", delivery, re.I) or not re.search(
         r"\d(:\d\d)?\s*(am|pm)|noon", delivery, re.I
     ):
@@ -799,19 +580,17 @@ async def report(job_dir: Path, opened: Browser, refs: ReportRefs) -> Checkout:
         )
     if problems:
         raise CheckoutRefused(" ".join(problems))
-    detail_texts = await asyncio.gather(
-        *(opened.element_text(ref) for ref in [*refs.lines, refs.tip, refs.address, refs.card])
-    )
-    line_texts = detail_texts[: len(refs.lines)]
-    tip_text, address_text, card_text = detail_texts[len(refs.lines) :]
-    fees = [QuoteLine(label=label_of(text), cents=money(text)) for text in line_texts]
+    fees = []
+    for ref in refs.lines:
+        text = await opened.element_text(ref)
+        fees.append(QuoteLine(label=label_of(text), cents=money(text)))
     checkout = Checkout(
         items_cents=money(items),
         fees=fees,
-        tip_cents=money(tip_text),
+        tip_cents=money(await opened.element_text(refs.tip)),
         total_cents=money(total),
-        address=address_from(address_text),
-        card=card_from(card_text),
+        address=address_from(await opened.element_text(refs.address)),
+        card=card_from(await opened.element_text(refs.card)),
         # A booking doesn't read them (the review showed them).
         replacements=state.replacements or [],
     )
@@ -821,9 +600,7 @@ async def report(job_dir: Path, opened: Browser, refs: ReportRefs) -> Checkout:
         state.availability is None
         or set(state.offered_days) != {day.day for day in state.availability.days}
     ):
-        raise CheckoutRefused(
-            "Record every delivery-day tab with record_schedule before reporting."
-        )
+        raise CheckoutRefused("Record every delivery day with record_schedule before reporting.")
     expected_address = opened.job.delivery_address
     if expected_address is not None and (
         normalized_label(checkout.address) != normalized_label(expected_address)
@@ -942,313 +719,6 @@ def delivery_day(text: str, today: date) -> date:
     return day
 
 
-@dataclass(frozen=True)
-class _TabInfo:
-    index: int
-    day: date
-    text: str
-    selected: bool
-    disabled: bool
-
-
-async def _read_schedule_tabs(
-    opened: Browser,
-    tablist: ElementHandle,
-    dialog_js: Any,
-    today: date,
-) -> tuple[ElementHandle, list[_TabInfo]]:
-    raw: list[dict[str, Any]] | None = await tablist.evaluate(_SCHEDULE_TABS_JS)
-    if raw is None:
-        relocated = await opened.page.evaluate_handle(_RELOCATE_TABLIST_JS, dialog_js)
-        new_tablist = relocated.as_element()
-        if new_tablist is None:
-            await relocated.dispose()
-            raise CheckoutRefused(
-                "The delivery schedule closed while reading tabs; reopen Schedule."
-            )
-        await tablist.dispose()
-        tablist = new_tablist
-        raw = await tablist.evaluate(_SCHEDULE_TABS_JS)
-    if not raw:
-        raise CheckoutRefused("The delivery schedule has no day tabs.")
-    tabs = [
-        _TabInfo(
-            index=int(item["index"]),
-            day=delivery_day(str(item["text"]), today),
-            text=str(item["text"]),
-            selected=bool(item["selected"]),
-            disabled=bool(item["disabled"]),
-        )
-        for item in raw
-    ]
-    return tablist, tabs
-
-
-async def _extract_selected_panel(
-    tablist: ElementHandle, selected_index: int, day_shown: date, now: datetime
-) -> tuple[str, list[Window]]:
-    """Verify the tab is selected and extract its associated panel's windows.
-    Returns ('ready', windows), ('pending', []), or ('not_selected', [])."""
-    reply: dict[str, Any] = await tablist.evaluate(_SCHEDULE_WINDOWS_JS, selected_index)
-    status = str(reply.get("status", "not_selected"))
-    if status != "ready":
-        return status, []
-    found: list[Window] = []
-    seen: set[Window] = set()
-    for texts in reply.get("candidates", []):
-        window: Window | None = None
-        for candidate in texts:
-            cleaned = " ".join(str(candidate).split())
-            if re.search(r"\bpriority\b", cleaned, re.I):
-                window = None
-                break
-            parsed = windows.parse(cleaned)
-            if parsed is not None:
-                window = parsed
-                break
-        if window is None or window in seen:
-            continue
-        if datetime.combine(day_shown, window.start, now.tzinfo) > now:
-            seen.add(window)
-            found.append(window)
-    return "ready", found
-
-
-async def _wait_for_selected_day(
-    opened: Browser,
-    tablist: ElementHandle,
-    dialog_js: Any,
-    zone: ZoneInfo,
-    target_day: date,
-    *,
-    settled_tree: str | None,
-    deadline: float,
-    initial: bool = False,
-) -> tuple[ElementHandle, list[_TabInfo], datetime, str | None, list[Window] | None]:
-    """Wait until `target_day` is selected and its associated panel is visible
-    and settled, then extract its windows. Returns `(tablist, live_tabs, now,
-    tree, windows)` where `windows` is None if the day disappeared or became
-    disabled (or deselected on an initial read before clicking)."""
-    check = opened.job.settle_check_ms
-    tree = settled_tree
-    while True:
-        now = datetime.now(zone)
-        tablist, live_tabs = await _read_schedule_tabs(opened, tablist, dialog_js, now.date())
-        current = next((tab for tab in live_tabs if tab.day == target_day), None)
-        if current is None or current.disabled:
-            return tablist, live_tabs, now, tree, None
-        if current.selected:
-            status, found = await _extract_selected_panel(tablist, current.index, target_day, now)
-            if status == "ready":
-                return tablist, live_tabs, now, tree, found
-            if initial and status == "not_selected":
-                return tablist, live_tabs, now, tree, None
-        elif initial:
-            return tablist, live_tabs, now, tree, None
-        remaining_ms = (deadline - monotonic()) * 1000
-        if remaining_ms <= 0:
-            if not current.selected:
-                raise CheckoutRefused(
-                    f"Could not select delivery day {target_day:%a, %b} {target_day.day}."
-                )
-            raise CheckoutRefused(
-                f"The delivery windows for {target_day:%a, %b} {target_day.day} "
-                "did not finish loading."
-            )
-        await opened.page.wait_for_timeout(min(check, remaining_ms))
-        await opened._stay_on_site()
-        settle_budget = (deadline - monotonic()) * 1000
-        tree = (
-            await opened._settled_tree(max_ms=settle_budget)
-            if settle_budget > 0
-            else await opened.page.aria_snapshot(mode="ai")
-        )
-        await opened._stay_on_site()
-
-
-async def _click_schedule_tab(opened: Browser, tablist: ElementHandle, index: int) -> bool:
-    tab_handle = await tablist.evaluate_handle(
-        "(list, idx) => list.querySelectorAll('[role=tab]')[idx] ?? null",
-        index,
-    )
-    try:
-        tab_element = tab_handle.as_element()
-        if tab_element is None:
-            return False
-        if PLACE_ORDER.search(await opened._element_names(tab_element)):
-            raise CheckoutRefused("Placing the order isn't yours to do: never press Place order.")
-        await tab_element.click()
-        return True
-    finally:
-        await tab_handle.dispose()
-
-
-async def record_schedule(job_dir: Path, opened: Browser, day: str) -> str:
-    """Visit every delivery-day tab in the open Schedule dialog and record all
-    enabled, visible, future delivery windows directly from live DOM elements."""
-    state = load_state(job_dir)
-    if state.checkout is not None or state.click is not None or state.clicked:
-        raise CheckoutRefused(
-            "Checkout was reported or purchase was requested: don't change times."
-        )
-    await opened._stay_on_site()
-    anchor = await opened._element(day)
-    if await anchor.get_attribute("role") != "tab":
-        raise CheckoutRefused("Point at a delivery-day tab.")
-    zone = ZoneInfo(opened.job.time_zone)
-    now = datetime.now(zone)
-    delivery_day(await opened._locator_text(anchor), now.date())
-
-    tablist_js = await anchor.evaluate_handle("el => el.closest('[role=tablist]')")
-    dialog_js = await anchor.evaluate_handle(
-        "el => el.closest('[role=tablist]')?.closest('[role=dialog], [role=alertdialog]') ?? null"
-    )
-    tablist = tablist_js.as_element()
-    if tablist is None:
-        await tablist_js.dispose()
-        await dialog_js.dispose()
-        raise CheckoutRefused("That tab has no delivery tablist.")
-
-    read_days: dict[date, list[Window]] = {}
-    tried_fallbacks: set[date] = set()
-    tree: str | None = None
-
-    def reconcile(tabs: list[_TabInfo]) -> None:
-        live_enabled = {tab.day for tab in tabs if not tab.disabled}
-        for recorded_day in list(read_days):
-            if recorded_day not in live_enabled:
-                del read_days[recorded_day]
-
-    try:
-        tablist, live_tabs = await _read_schedule_tabs(opened, tablist, dialog_js, now.date())
-        reconcile(live_tabs)
-        initial_selected = next(
-            (tab for tab in live_tabs if tab.selected and not tab.disabled), None
-        )
-        if initial_selected is not None:
-            tablist, live_tabs, now, tree, found = await _wait_for_selected_day(
-                opened,
-                tablist,
-                dialog_js,
-                zone,
-                initial_selected.day,
-                settled_tree=tree,
-                deadline=monotonic() + SETTLE_MAX_MS / 1000,
-                initial=True,
-            )
-            reconcile(live_tabs)
-            if found is not None:
-                read_days[initial_selected.day] = found
-
-        max_steps = max(len(live_tabs), 6) + 5
-        steps = 0
-        while True:
-            pending = next(
-                (tab for tab in live_tabs if not tab.disabled and tab.day not in read_days),
-                None,
-            )
-            is_fallback = False
-            if pending is None:
-                selected_tab = next(
-                    (tab for tab in live_tabs if tab.selected and not tab.disabled), None
-                )
-                if (
-                    opened.job.book is None
-                    and (selected_tab is None or not read_days.get(selected_tab.day))
-                    and any(read_days.values())
-                ):
-                    pending = next(
-                        (
-                            tab
-                            for tab in live_tabs
-                            if not tab.disabled
-                            and read_days.get(tab.day)
-                            and tab.day not in tried_fallbacks
-                        ),
-                        None,
-                    )
-                    if pending is not None:
-                        is_fallback = True
-                        tried_fallbacks.add(pending.day)
-            if pending is None:
-                break
-            steps += 1
-            if steps > max_steps:
-                raise CheckoutRefused("The delivery schedule tabs kept changing; try again.")
-
-            click_deadline = monotonic() + SETTLE_MAX_MS / 1000
-            clicked = await _click_schedule_tab(opened, tablist, pending.index)
-            if not clicked:
-                now = datetime.now(zone)
-                tablist, live_tabs = await _read_schedule_tabs(
-                    opened, tablist, dialog_js, now.date()
-                )
-                reconcile(live_tabs)
-                continue
-            await opened._stay_on_site()
-            tree = await opened._settled_tree()
-            await opened._stay_on_site()
-
-            tablist, live_tabs, now, tree, found = await _wait_for_selected_day(
-                opened,
-                tablist,
-                dialog_js,
-                zone,
-                pending.day,
-                settled_tree=tree,
-                deadline=click_deadline,
-            )
-            reconcile(live_tabs)
-            if found is not None:
-                read_days[pending.day] = found
-            elif is_fallback:
-                read_days.pop(pending.day, None)
-
-        live_dates = sorted({tab.day for tab in live_tabs})
-    finally:
-        await tablist.dispose()
-        await dialog_js.dispose()
-
-    if tree is None:
-        tree = await opened.page.aria_snapshot(mode="ai")
-
-    with _changing(job_dir) as state:
-        previous = state.availability
-        availability = windows.Availability(
-            observed_at=previous.observed_at if previous else now.astimezone(UTC),
-            time_zone=opened.job.time_zone,
-            days=[
-                windows.AvailableDay(day=offered_day, windows=read_days.get(offered_day, []))
-                for offered_day in live_dates
-            ],
-        )
-        state.proposal, state.alternatives_checked = None, False
-        state.offered_days = live_dates
-        state.availability = availability
-
-    summary_parts = [
-        f"{entry.day:%a, %b} {entry.day.day}: {len(entry.windows)} windows"
-        for entry in availability.days
-    ]
-    total_windows = sum(len(entry.windows) for entry in availability.days)
-    header = (
-        f"Recorded {len(availability.days)} delivery days ({total_windows} available windows): "
-        + "; ".join(summary_parts)
-        + "."
-    )
-    if total_windows == 0:
-        next_step = "No available delivery windows on any day. " + (
-            "Call `propose_delivery` and stop."
-            if opened.job.book is not None
-            else "Stop here; nothing can be priced yet."
-        )
-    elif opened.job.book is not None:
-        next_step = "Call `propose_delivery` and stop without placing anything."
-    else:
-        next_step = "Select any available scheduled window below, then continue."
-    return f"{header}\n{next_step}\n{opened._format_snapshot(tree)}"
-
-
 async def record_day(
     job_dir: Path, opened: Browser, day: str, offered: list[str]
 ) -> dict[str, Window]:
@@ -1263,16 +733,11 @@ async def record_day(
     if await tab.get_attribute("role") != "tab":
         raise CheckoutRefused("Point at a delivery-day tab.")
     now = datetime.now(ZoneInfo(opened.job.time_zone))
-    tab_text, tab_disabled, tab_selected = await asyncio.gather(
-        opened._locator_text(tab),
-        tab.is_disabled(),
-        tab.get_attribute("aria-selected"),
-    )
-    date_shown = delivery_day(tab_text, now.date())
-    if tab_disabled:
+    date_shown = delivery_day(await opened.element_text(day), now.date())
+    if await tab.is_disabled():
         if offered:
             raise CheckoutRefused("That day is disabled and has no available windows.")
-    elif tab_selected != "true":
+    elif await tab.get_attribute("aria-selected") != "true":
         raise CheckoutRefused("Click that day's tab first, then give its windows.")
     names: list[str] = await tab.evaluate(
         """element => {
@@ -1285,28 +750,23 @@ async def record_day(
     if len(set(offered)) != len(offered):
         raise CheckoutRefused("Give each window once.")
 
-    async def inspect_window(ref: str) -> tuple[str, bool, bool, str]:
+    async def read(ref: str) -> Window:
         element = await opened._element(ref)
-        disabled, visible, text = await asyncio.gather(
-            element.is_disabled(),
-            element.is_visible(),
-            opened._locator_text(element),
-        )
-        return ref, disabled, visible, text
-
-    inspected = await asyncio.gather(*(inspect_window(ref) for ref in offered))
-    found: dict[str, Window] = {}
-    for ref, disabled, visible, raw_text in inspected:
-        if disabled or not visible:
+        if await element.is_disabled() or not await element.is_visible():
             raise CheckoutRefused(
                 "Give only available, visible windows; omit full or disabled ones."
             )
-        text = " ".join(raw_text.split())
+        text = " ".join((await opened.element_text(ref)).split())
         window = windows.parse(text)
         if window is None:
             raise CheckoutRefused(f"{text[:40]!r} isn't a delivery window.")
-        if datetime.combine(date_shown, window.start, now.tzinfo) > now:
-            found[ref] = window
+        return window
+
+    found = {
+        ref: window
+        for ref, window in zip(offered, await asyncio.gather(*map(read, offered)), strict=True)
+        if datetime.combine(date_shown, window.start, now.tzinfo) > now
+    }
     with _changing(job_dir) as state:
         previous = state.availability
         captured = (
@@ -1321,6 +781,30 @@ async def record_day(
             days=[captured[key] for key in sorted(captured)],
         )
     return found
+
+
+async def record_schedule(job_dir: Path, opened: Browser) -> str:
+    """Record every day in the open Schedule dialog, in one step: each day's tab
+    is clicked in turn, and the enabled windows it then shows are read as
+    `record_day` reads them. Returns the dialog as that leaves it."""
+
+    def schedule(page: str) -> str:
+        # The dialog, whole: the page behind it has times that aren't a day's windows.
+        if not _dialog(page) or '- tab "' not in page or len(page) > MAX_SNAPSHOT_CHARS:
+            raise CheckoutRefused("Open Schedule first: the days are read from its dialog's tabs.")
+        return page
+
+    page = schedule(await opened.snapshot())
+    for name in re.findall(r'- tab "([^"\n]+)"', page):
+        line = rf'- tab "{re.escape(name)}"( \[disabled\])?.*\[ref=(\w+)\]'
+        if (tab := re.search(line, page)) and not tab[1]:
+            page = schedule(await opened.click(tab[2]))
+            tab = re.search(line, page)
+        if tab:  # else the day is gone: the days still there are the ones offered
+            shown = re.findall(r'- (?:button|radio|option) "([^"\n]+)" \[ref=(\w+)\]', page)
+            offered = [ref for text, ref in shown if windows.parse(text) and not tab[1]]
+            await record_day(job_dir, opened, tab[2], offered)
+    return page
 
 
 async def choose_window(job_dir: Path, opened: Browser, day: str, offered: list[str]) -> str:

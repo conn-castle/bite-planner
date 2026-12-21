@@ -16,6 +16,7 @@ from bite_planner.models import Household
 from .conftest import TEST_ADDRESS
 
 ONIONS, SWEET_ONIONS = "17499438", "3371870"  # recorded products (fixtures/instacart)
+CART_READ = '"arguments": {"retailer_name": "Wegmans"}'  # as fake_codex.py logs it
 
 
 def start_cart(codex_home: Path, items: dict[str, float], **config: Any) -> None:
@@ -26,15 +27,6 @@ def start_cart(codex_home: Path, items: dict[str, float], **config: Any) -> None
 def cart_now(codex_home: Path) -> dict[str, float]:
     path = codex_home / "cart-state.json"
     return json.loads(path.read_text()) if path.exists() else {}
-
-
-def cart_calls(codex_home: Path) -> list[dict[str, Any]]:
-    return [
-        request["params"]["arguments"]
-        for request in map(json.loads, (codex_home / "requests.jsonl").read_text().splitlines())
-        if request.get("method") == "mcpServer/tool/call"
-        and request["params"]["tool"] == "instacart.cart"
-    ]
 
 
 def ledger(session: Session, household_id: UUID) -> CartLedger | None:
@@ -63,8 +55,8 @@ def test_the_households_own_items_are_set_aside_while_the_cart_is_filled_then_pu
     )
     assert cart_now(codex_home) == {ONIONS: 1, "555": 4}
     assert ledger(session, household_id) is None
-    # Reuses the cart returned by address selection instead of making an extra cart read.
-    assert {"retailer_name": "Wegmans"} not in cart_calls(codex_home)
+    # The cart read while selecting the address is the one set aside: it isn't read again.
+    assert CART_READ not in (codex_home / "requests.jsonl").read_text()
 
 
 def test_a_product_the_household_already_has_goes_back_to_its_own_count(
@@ -113,7 +105,7 @@ def test_a_run_that_stopped_midway_is_put_back_by_the_next(
     # Its own items, as they were before both runs.
     assert kept is not None and {line.product_id for line in kept.set_aside} == {"888", ONIONS}
     assert cart_now(codex_home) == {"888": 1, ONIONS: 1}
-    assert {"retailer_name": "Wegmans"} in cart_calls(codex_home)
+    assert CART_READ in (codex_home / "requests.jsonl").read_text()
 
 
 def test_a_product_the_cart_doesnt_take_is_named(
