@@ -376,9 +376,24 @@ class Browser:
     async def element_text(self, ref: str) -> str:
         """An element's text (and its accessible name, when that says more)."""
         element = await self._element(ref)
-        text = await element.inner_text()
-        name = await element.get_attribute("aria-label") or ""
-        return text if len(text) >= len(name) else name
+        text: str = await element.evaluate(
+            """element => {
+                const labelledBy = (element.getAttribute('aria-labelledby') || '')
+                    .split(/\\s+/).filter(Boolean)
+                    .map(id => document.getElementById(id)?.innerText || '')
+                    .filter(Boolean).join(' ')
+                const labels = [...(element.labels || [])]
+                    .map(label => label.innerText || '')
+                    .filter(Boolean).join(' ')
+                return [
+                    element.innerText || '',
+                    element.getAttribute('aria-label') || '',
+                    labelledBy,
+                    labels,
+                ].reduce((best, s) => s.length > best.length ? s : best, '')
+            }"""
+        )
+        return text
 
     async def _element(self, ref: str) -> Locator:
         from playwright.async_api import Error as PlaywrightError
@@ -719,6 +734,24 @@ def delivery_day(text: str, today: date) -> date:
     return day
 
 
+_TAB_LINE = r'- tab "{name}"((?: \[[^\]\n]+\])*?) \[ref=(\w+)\]'
+_ANY_TAB_REF = re.compile(r'- tab "[^"\n]+"(?: \[[^\]\n]+\])* \[ref=(\w+)\]')
+_WINDOW_LINE = re.compile(
+    r'- (?:button|radio|option) "([^"\n]+)"((?: \[[^\]\n]+\])*?) \[ref=(\w+)\]'
+)
+
+
+async def _tablist_dates(tab: Locator, today: date) -> list[date]:
+    names: list[str] = await tab.evaluate(
+        """element => {
+            const list = element.closest('[role=tablist]')
+            if (!list) throw new Error('The day has no delivery tablist')
+            return [...list.querySelectorAll('[role=tab]')].map(tab => tab.innerText)
+        }"""
+    )
+    return sorted({delivery_day(name, today) for name in names})
+
+
 async def record_day(
     job_dir: Path, opened: Browser, day: str, offered: list[str]
 ) -> dict[str, Window]:
@@ -739,14 +772,7 @@ async def record_day(
             raise CheckoutRefused("That day is disabled and has no available windows.")
     elif await tab.get_attribute("aria-selected") != "true":
         raise CheckoutRefused("Click that day's tab first, then give its windows.")
-    names: list[str] = await tab.evaluate(
-        """element => {
-            const list = element.closest('[role=tablist]')
-            if (!list) throw new Error('The day has no delivery tablist')
-            return [...list.querySelectorAll('[role=tab]')].map(tab => tab.innerText)
-        }"""
-    )
-    dates = sorted({delivery_day(name, now.date()) for name in names})
+    dates = await _tablist_dates(tab, now.date())
     if len(set(offered)) != len(offered):
         raise CheckoutRefused("Give each window once.")
 
@@ -795,15 +821,42 @@ async def record_schedule(job_dir: Path, opened: Browser) -> str:
         return page
 
     page = schedule(await opened.snapshot())
-    for name in re.findall(r'- tab "([^"\n]+)"', page):
-        line = rf'- tab "{re.escape(name)}"( \[disabled\])?.*\[ref=(\w+)\]'
-        if (tab := re.search(line, page)) and not tab[1]:
+    seen: set[str] = set()
+    recorded_last = False
+    while (
+        name := next((n for n in re.findall(r'- tab "([^"\n]+)"', page) if n not in seen), None)
+    ) is not None:
+        seen.add(name)
+        line = _TAB_LINE.format(name=re.escape(name))
+        tab = re.search(line, page)
+        if tab and "[disabled]" not in tab[1]:
             page = schedule(await opened.click(tab[2]))
             tab = re.search(line, page)
-        if tab:  # else the day is gone: the days still there are the ones offered
-            shown = re.findall(r'- (?:button|radio|option) "([^"\n]+)" \[ref=(\w+)\]', page)
-            offered = [ref for text, ref in shown if windows.parse(text) and not tab[1]]
+        if tab:
+            disabled = "[disabled]" in tab[1]
+            offered = (
+                []
+                if disabled
+                else [
+                    ref
+                    for text, attrs, ref in _WINDOW_LINE.findall(page)
+                    if "[disabled]" not in attrs and windows.parse(text)
+                ]
+            )
             await record_day(job_dir, opened, tab[2], offered)
+            recorded_last = True
+        else:
+            recorded_last = False
+    if not recorded_last and (remaining := _ANY_TAB_REF.search(page)):
+        now = datetime.now(ZoneInfo(opened.job.time_zone))
+        dates = await _tablist_dates(await opened._element(remaining[1]), now.date())
+        with _changing(job_dir) as state:
+            state.proposal, state.alternatives_checked = None, False
+            state.offered_days = dates
+            if state.availability is not None:
+                state.availability = state.availability.model_copy(
+                    update={"days": [day for day in state.availability.days if day.day in dates]}
+                )
     return page
 
 

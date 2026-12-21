@@ -397,6 +397,11 @@ def test_every_day_is_recorded_in_one_step_with_only_its_enabled_windows(job_dir
                     render()
                     document.querySelector('#days [role=tab]').disabled = true
                     document.querySelector('#times button').disabled = true
+                    document.getElementById('times').insertAdjacentHTML('beforeend',
+                        '<label><input type="radio" name="w" checked> 6pm–8pm $0</label>'
+                        + '<div role="option" aria-selected="true">8pm–10pm $0</div>'
+                        + '<div role="option" aria-selected="true" aria-disabled="true">'
+                        + '10pm–11pm $0</div>')
                 }
                 window.days()
             }"""
@@ -407,8 +412,45 @@ def test_every_day_is_recorded_in_one_step_with_only_its_enabled_windows(job_dir
 
     availability = load_state(job_dir).availability
     assert availability is not None
-    assert [len(day.windows) for day in availability.days] == [0, 3, 3, 3, 3, 3]
+    assert [len(day.windows) for day in availability.days] == [0, 5, 5, 5, 5, 5]
     assert "A dialog is open" in page and 'button "4pm–6pm $0"' in page
+
+
+def test_a_final_day_that_disappears_on_click_is_dropped_from_offered_days(job_dir: Path) -> None:
+    async def steps(opened: Browser) -> checkout.Checkout:
+        page = await to_checkout(opened)
+        await opened.click(ref(page, 'button "Schedule'))
+        await opened.page.evaluate(
+            """() => {
+                const render = window.days
+                let dropped = false
+                window.days = () => {
+                    render()
+                    if (dropped) document.querySelectorAll('#days [role=tab]')[5]?.remove()
+                }
+                const origPick = window.pickDay
+                window.pickDay = offset => {
+                    if (offset === 5) dropped = true
+                    origPick(offset === 5 ? 4 : offset)
+                }
+                window.days()
+            }"""
+        )
+        page = await checkout.record_schedule(job_dir, opened)
+        page = await opened.click(ref(page, 'button "4pm'))
+        page = await opened.click(ref(page, 'button "Other"'))
+        page = await opened.type(ref(page, 'textbox "Other amount"'), "1.96")
+        page = await opened.click(ref(page, 'button "Save Tip"'))
+        return await checkout.report(
+            job_dir, opened, refs_of(page, ["Delivery with Instacart", "Service fee"])
+        )
+
+    read = in_browser(job_dir, steps)
+    state = load_state(job_dir)
+    assert state.availability is not None
+    assert len(state.offered_days) == len(state.availability.days) == 5
+    assert state.offered_days == [day.day for day in state.availability.days]
+    assert read.total_cents == 2404
 
 
 # The worker image's browser: Playwright runs only the build it was released with.
