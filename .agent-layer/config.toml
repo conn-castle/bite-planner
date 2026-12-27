@@ -66,6 +66,7 @@ enabled = false
 enabled = false
 
 [agents.grok]
+local_config_dir = true
 enabled = true
 reasoning_effort = "xhigh"
 disable_memory = true
